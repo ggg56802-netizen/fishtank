@@ -1,44 +1,93 @@
 // =========================================================
-// 深海彈珠冒險：戰鬥引擎
-// 上方戰鬥列（玩家在左、敵人從右邊逼近），下方彈珠台。
+// 深海彈珠冒險：戰鬥引擎（邏輯）
+// 繪圖在 pegdraw.js；內容資料在 pegdata.js
 // 每回合：瞄準 → 發射 → 每碰一顆釘子累積傷害 → 彈珠掉出底部後結算 → 敵人行動
 // =========================================================
 import { sfx } from './audio.js';
 import { ORBS, RELICS, FOES } from './pegdata.js';
+import { PegDraw, BW, BH, STRIP, LX, LY, TAU, slotX } from './pegdraw.js';
 
-export const BW = 600, BH = 820;
-const STRIP = 200;
-const LX = BW / 2, LY = STRIP + 18;
-const TAU = Math.PI * 2;
+export { BW, BH };
 const GRAV = 900;
 const SPEED = 620;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
-const slotX = (pos) => 175 + (pos - 1) * 95;
 const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
-// 彈珠在某等級的實際數值
-export function orbStat(o) {
-  const O = ORBS[o.id];
+// ---------------- 遺物效果彙整 ----------------
+const MUL = new Set(['gravity', 'launch', 'goldMul', 'goldPegMul', 'shopMul', 'dmgMul', 'enemyHp', 'bombMul', 'tearMul']);
+const MAX = new Set(['preview', 'firstShotMul', 'orbStartLvl']);
+const MIN = new Set(['nthCrit', 'leechAll', 'refreshOn']);
+const LIST = new Set(['hitsBonus', 'nthFlat', 'nthMul', 'fewAll', 'minimal', 'manyPoison', 'bigHitReduce']);
+const SKIP = new Set(['name', 'rarity', 'desc', 'boss']);
+
+export function relicFx(ids) {
+  const fx = { orbBuff: {}, lists: {} };
+  for (const id of ids) {
+    const R = RELICS[id];
+    if (!R) continue;
+    for (const [k, v] of Object.entries(R)) {
+      if (SKIP.has(k)) continue;
+      if (k === 'orbBuff') {
+        for (const [oid, buff] of Object.entries(v)) {
+          const t = (fx.orbBuff[oid] ||= {});
+          for (const [bk, bv] of Object.entries(buff)) t[bk] = (t[bk] || 0) + bv;
+        }
+      } else if (LIST.has(k)) {
+        const arr = Array.isArray(v[0]) ? v : [v];
+        (fx.lists[k] ||= []).push(...arr);
+      } else if (MUL.has(k)) fx[k] = (fx[k] ?? 1) * v;
+      else if (MAX.has(k)) fx[k] = Math.max(fx[k] ?? 0, v);
+      else if (MIN.has(k)) fx[k] = Math.min(fx[k] ?? Infinity, v);
+      else fx[k] = (fx[k] || 0) + (Number(v) || 0);
+    }
+  }
+  for (const k of MUL) fx[k] ??= 1;
+  for (const k of MIN) if (fx[k] === Infinity) delete fx[k];
+  return new Proxy(fx, { get: (t, k) => (k in t ? t[k] : (typeof k === 'string' && !MUL.has(k) ? 0 : undefined)) });
+}
+
+// 彈珠在某等級（含遺物強化）的實際數值
+export function orbStat(o, fx) {
+  const O = ORBS[o.id] || ORBS.stone;
   const i = Math.max(0, Math.min(2, (o.lvl || 1) - 1));
-  const lv = (v) => (Array.isArray(v) ? v[i] : v);
-  return {
-    ...O, id: o.id, lvl: o.lvl || 1,
-    dmg: lv(O.dmg), crit: lv(O.crit),
-    split: lv(O.split) || 0, pierce: lv(O.pierce) || 0, poison: lv(O.poison) || 0,
-    freeze: lv(O.freeze) || 0, leech: lv(O.leech) || 0, gold: lv(O.gold) || 0,
-    floorBounce: lv(O.floorBounce) || 0, swarm: lv(O.swarm) || 0, stack: lv(O.stack) || 0,
-    block: lv(O.block) || 0,
-  };
+  const lv = (v) => (Array.isArray(v) && v.length === 3 ? v[i] : v);
+  const s = { ...O, id: o.id in ORBS ? o.id : 'stone', lvl: o.lvl || 1 };
+  for (const k of Object.keys(O)) if (!['name', 'desc', 'color', 'rarity', 'target'].includes(k)) s[k] = lv(O[k]);
+  if (fx) {
+    const b = fx.orbBuff?.[s.id] || {};
+    for (const [k, v] of Object.entries(b)) {
+      if (['poison', 'leech', 'gold', 'burn', 'block'].includes(k)) { if (s[k]) s[k] = Math.max(1, s[k] + v); }
+      else if (k === 'critMul') s.critMul = (s.critMul || 1) + v;
+      else if (k === 'execute') s.execute = (s.execute || 1) + v;
+      else if (k === 'selfDmg') s.selfDmg = Math.max(0, (s.selfDmg || 0) + v);
+      else if (k === 'radius') s.radius = (s.radius || 8) + v;
+      else s[k] = (Number(s[k]) || 0) + v;
+    }
+    if (s.split > 1 && fx.splitPlus) s.split += fx.splitPlus;
+    if (!(s.split > 1) && fx.splitAll) s.split = fx.splitAll;
+    if (s.swarm && fx.swarmPlus) s.swarm += fx.swarmPlus;
+    if (fx.piercePlus) s.pierce = (s.pierce || 0) + fx.piercePlus;
+    if (fx.stackAll) s.stack = (s.stack || 0) + fx.stackAll;
+    if (fx.armorIgnore) s.armorPierce = 1;
+    if (fx.allAoe) s.aoe = 1;
+    if (fx.allFreeze) s.freeze = Math.max(s.freeze || 0, 1);
+    s.radius = (s.radius || 8) + (fx.radiusPlus || 0);
+  }
+  s.radius ||= 8;
+  return s;
 }
 
-export function makeFoe(type, pos) {
+export function makeFoe(type, pos, hpMul = 1) {
   const F = FOES[type];
-  return { type, pos, ...F, maxHp: F.hp, shield: 0, poison: 0, frozen: 0, turn: 0, shake: 0 };
+  // 整體難度：敵人血量 ×0.8（Boss ×0.75）
+  const hp = Math.max(1, Math.round(F.hp * hpMul * (F.boss ? 0.75 : 0.8)));
+  return { type, pos, ...F, hp, maxHp: hp, shield: 0, poison: 0, burn: 0, frozen: 0, weak: 0, vuln: 0, turn: 0, shake: 0 };
 }
 
-export class PegGame {
+export class PegGame extends PegDraw {
   constructor(canvas, run, hooks) {
+    super();
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.run = run;
@@ -49,6 +98,9 @@ export class PegGame {
     this.mode = 'idle';
     this.block = 0;
     this.poison = 0;
+    this.burn = 0;
+    this.thornsTurn = 0;
+    this.fx = relicFx(run.relics);
     this._bind();
     this._resize();
     this.ro = new ResizeObserver(() => this._resize());
@@ -72,55 +124,87 @@ export class PegGame {
     window.removeEventListener('keydown', this._kd);
   }
 
-  // ---------------- 遺物工具 ----------------
   has(r) { return this.run.relics.includes(r); }
-  R(hook, ...args) {
-    for (const id of this.run.relics) {
-      const fn = RELICS[id]?.[hook];
-      if (typeof fn === 'function') fn(this, ...args);
-    }
-  }
-  sumR(hook, ...args) {
-    let s = 0;
-    for (const id of this.run.relics) { const fn = RELICS[id]?.[hook]; if (typeof fn === 'function') s += Number(fn(this, ...args)) || 0; }
-    return s;
-  }
-  sumProp(p) { return this.run.relics.reduce((s, id) => s + (Number(RELICS[id]?.[p]) || 0), 0); }
-  mulProp(p) { return this.run.relics.reduce((s, id) => s * (Number(RELICS[id]?.[p]) || 1), 1); }
-  anyProp(p) { return this.run.relics.some((id) => RELICS[id]?.[p]); }
+  sumProp(p) { return Number(this.fx[p]) || 0; }
+  mulProp(p) { return this.fx[p] ?? 1; }
+
+  text(x, y, s, c, big) { this.texts.push({ x, y, t: 0, s, c, big }); }
   heal(n) {
+    if (!(n > 0)) return;
     const before = this.run.hp;
-    this.run.hp = Math.min(this.run.maxHp, this.run.hp + n);
-    if (this.run.hp > before) this.texts.push({ x: 70, y: 70, t: 0, s: `+${this.run.hp - before}`, c: '#86efac' });
+    this.run.hp = Math.min(this.run.maxHp, this.run.hp + Math.round(n));
+    if (this.run.hp > before) this.text(70, 70, `+${this.run.hp - before}`, '#86efac');
+  }
+  addGold(n) {
+    const g = Math.round(n * this.fx.goldMul);
+    if (g <= 0) return 0;
+    this.run.gold += g;
+    this.goldEarned += g;
+    return g;
   }
 
   // ---------------- 戰鬥流程 ----------------
   startBattle(group, kind = 'battle', act = 0, bg) {
+    const ids = [...this.run.relics];
+    this.chaosRelic = null;
+    if (this.run.relics.some((id) => RELICS[id]?.chaos)) {
+      const pool = Object.keys(RELICS).filter((id) => !RELICS[id].boss && !ids.includes(id) && !RELICS[id].maxHp && !RELICS[id].startGold);
+      this.chaosRelic = pool[Math.floor(Math.random() * pool.length)];
+      ids.push(this.chaosRelic);
+    }
+    this.fx = relicFx(ids);
+    const fx = this.fx;
     this.kind = kind;
     this.act = act;
     this.bg = bg || ['#1b6c8f', '#0c3a57'];
-    this.foes = group.map(([type, pos]) => makeFoe(type, pos));
-    this.block = 0;
-    this.poison = 0;
+    this.foes = group.map(([type, pos]) => makeFoe(type, pos, fx.enemyHp));
+    if (fx.startPush) for (const f of [...this.foes].sort((a, b) => b.pos - a.pos)) if (f.pos < 5 && !this.foes.some((o) => o.pos === f.pos + 1)) f.pos++;
+    if (fx.deckHp) {
+      const want = this.run.deck.length * fx.deckHp;
+      const diff = want - (this.run.hoardHp || 0);
+      this.run.maxHp += diff; if (diff > 0) this.run.hp += diff;
+      this.run.hp = Math.min(this.run.hp, this.run.maxHp);
+      this.run.hoardHp = want;
+    }
+    this.block = fx.noBlock ? 0 : fx.blockStart;
+    if (fx.cleanseStart) this.poison = 0;
+    this.burn = 0;
+    this.thornsTurn = 0;
+    this.dodgeNext = 0;
+    this.revengeBonus = 0;
     this.shotCount = 0;
     this.goldEarned = 0;
     this.tearsEarned = 0;
-    this.firstHitShield = false;
-    this.discards = 2 + this.sumProp('discardBonus');
+    this.firstHitShield = !!fx.firstHitImmune;
+    this.discards = 2 + fx.discardBonus;
+    this.discardsUsed = 0;
+    this.usedOneShot = new Set();
     this.particles = [];
     this.texts = [];
     this.shot = null;
     this._layout();
-    this.drawPile = shuffle(this.run.deck.map((o) => ({ ...o })));
+    this._refill();
     this.current = this.drawPile.pop();
-    this.R('battleStart');
+    this.heal(fx.healStart);
+    for (const f of this.foes) {
+      f.frozen += fx.startFreeze; f.poison += fx.startPoison; f.burn += fx.startBurn; f.weak += fx.startWeak; f.vuln += fx.startVuln;
+      if (fx.opener) this._damageFoe(f, fx.opener, true);
+    }
+    if (fx.opener) this.text(BW / 2, 60, `開場 -${fx.opener}`, '#fde047', true);
+    if (this.chaosRelic) this.text(BW / 2, STRIP + 60, `混沌骰子：${RELICS[this.chaosRelic].name}`, '#f5c6ff', true);
     this.mode = 'aim';
     this.setAim(Math.PI / 2 - (Math.random() - 0.5) * 0.6);
+    if (this.foes.every((f) => f.hp <= 0)) { this._win(); return; }
     this.hooks.onUpdate?.();
   }
 
+  _refill() {
+    this.drawPile = shuffle(this.run.deck.map((o, idx) => ({ ...o, idx })).filter((o) => !this.usedOneShot.has(o.idx)));
+    if (!this.drawPile.length) this.drawPile = [{ id: 'stone', lvl: 1, idx: -1 }];
+  }
+
   _nextOrb() {
-    if (!this.drawPile.length) this.drawPile = shuffle(this.run.deck.map((o) => ({ ...o })));
+    if (!this.drawPile.length) this._refill();
     this.current = this.drawPile.pop();
   }
 
@@ -129,6 +213,7 @@ export class PegGame {
   discard() {
     if (this.mode !== 'aim' || this.discards <= 0) return;
     this.discards--;
+    this.discardsUsed++;
     this._nextOrb();
     sfx.pop();
     this.hooks.onUpdate?.();
@@ -136,37 +221,35 @@ export class PegGame {
 
   // ---------------- 彈珠台配置 ----------------
   _layout() {
+    const fx = this.fx;
     const gens = [this._genStagger, this._genDiamond, this._genRings, this._genFunnel, this._genScatter, this._genColumns];
     const gen = this.kind === 'boss' ? this._genRings : gens[Math.floor(Math.random() * gens.length)];
-    const pts = gen.call(this);
-    this.pegs = pts.map(([x, y]) => ({ x, y, r: 8, type: 'n', base: 'n', hp: 1, gone: false, hit: false, bombHits: 0 }));
+    this.pegs = gen.call(this).map(([x, y]) => ({ x, y, r: 8, type: 'n', base: 'n', hp: 1, gone: false, hit: false, bombHits: 0 }));
     this.rocks = [];
-    const nRocks = Math.floor(rnd(0, 4));
-    for (let i = 0; i < nRocks; i++) this.rocks.push({ x: rnd(90, BW - 90), y: rnd(STRIP + 200, BH - 160), r: rnd(15, 24) });
-    this.pendingSpecial = [];
-    this.R('layout');
+    if (!fx.noRocks) {
+      const nRocks = Math.floor(rnd(0, 4)) + fx.moreRocks;
+      for (let i = 0; i < nRocks; i++) this.rocks.push({ x: rnd(80, BW - 80), y: rnd(STRIP + 200, BH - 150), r: rnd(15, 24) });
+    }
     this.pegs = this.pegs.filter((p) => !this.rocks.some((rk) => Math.hypot(p.x - rk.x, p.y - rk.y) < rk.r + 16));
-    // 基本特殊釘：暴擊 2、刷新 1、炸彈 2、金幣 1；第二章起出現耐久釘
-    this._convert('c', 2);
-    this._convert('r', 1);
-    this._convert('b', 2, true);
-    this._convert('g', 1, true);
-    if (this.act >= 1) this._convert('d', Math.floor(this.pegs.length * 0.08), true);
-    for (const [t, n] of this.pendingSpecial) this._convert(t, n, t !== 'c' && t !== 'r');
-    const tearChance = { battle: 0.12, elite: 0.25, boss: 0.4 }[this.kind] || 0.12;
+    this._convert('c', 2 + fx.crit);
+    if (!fx.noRefresh) this._convert('r', 1 + fx.refresh);
+    if (!fx.noBombs) this._convert('b', Math.round((2 + fx.bombs) * fx.bombMul), true);
+    this._convert('g', 1 + fx.goldPegs, true);
+    if (this.act >= 1 && !fx.noDurable) this._convert('d', Math.floor(this.pegs.length * 0.08), true);
+    const tearChance = ({ battle: 0.12, elite: 0.25, boss: 0.4 }[this.kind] || 0.12) * fx.tearMul;
     if (Math.random() < tearChance) this._convert('t', 1, false);
   }
 
-  // 遺物在 layout 時呼叫：排完基本特殊釘後再加
-  addSpecial(type, n) { this.pendingSpecial.push([type, n]); }
-
   _convert(type, n, permanent) {
+    if (!(n > 0)) return 0;
     const pool = shuffle(this.pegs.filter((p) => !p.gone && p.type === 'n'));
-    for (const p of pool.slice(0, n)) {
+    const list = pool.slice(0, n);
+    for (const p of list) {
       p.type = type;
       if (permanent) p.base = type;
       if (type === 'd') p.hp = 2;
     }
+    return list.length;
   }
 
   _genStagger() {
@@ -221,16 +304,26 @@ export class PegGame {
     return pts;
   }
 
+  _restore(n) {
+    const gone = shuffle(this.pegs.filter((p) => p.gone && p.base !== 'b'));
+    for (const p of gone.slice(0, n)) { p.gone = false; p.hit = false; p.type = p.base; p.hp = p.type === 'd' ? 2 : 1; }
+  }
+
   _refreshBoard() {
+    const fx = this.fx;
     for (const p of this.pegs) {
       p.gone = false; p.hit = false; p.bombHits = 0;
       p.type = p.base;
       p.hp = p.type === 'd' ? 2 : 1;
     }
-    this._convert('c', 2 + (this.has('starfish') ? 1 : 0));
-    this._convert('r', 1 + (this.has('clam') ? 1 : 0));
-    this.R('refresh');
-    this.texts.push({ x: BW / 2, y: STRIP + 60, t: 0, s: '彈珠台刷新！', c: '#7dff9b', big: true });
+    this._convert('c', 2 + fx.crit + fx.refreshCrit);
+    if (!fx.noRefresh) this._convert('r', 1 + fx.refresh);
+    this._convert('b', fx.refreshBombs, false);
+    this._convert('g', fx.refreshGold, false);
+    this.heal(fx.healRefresh);
+    if (fx.blockRefresh && !fx.noBlock) this.block += fx.blockRefresh;
+    if (fx.refreshFreeze) for (const f of this.foes) if (f.hp > 0) f.frozen += fx.refreshFreeze;
+    this.text(BW / 2, STRIP + 60, '彈珠台刷新！', '#7dff9b', true);
   }
 
   // ---------------- 輸入 ----------------
@@ -242,7 +335,6 @@ export class PegGame {
     this._pm = (e) => {
       if (this.mode !== 'aim') return;
       if (e.pointerType === 'touch') {
-        // 手指：左右拖曳微調角度，手指不會擋住瞄準線
         if (!this.drag) return;
         this.setAim(this.drag.a - (e.clientX - this.drag.x) * 0.006);
       } else {
@@ -259,7 +351,6 @@ export class PegGame {
       this.pressing = true;
     };
     this._pu = () => {
-      // 滑鼠：放開就發射；手指：只調整角度，用「發射」按鈕射出
       if (this.pressing && this.mode === 'aim') this.fire();
       this.pressing = false;
       this.drag = null;
@@ -281,7 +372,6 @@ export class PegGame {
     if (a <= -Math.PI / 2 || a > Math.PI - 0.06) a = Math.PI - 0.06;
     this.aim = a;
   }
-  // 正值往左、負值往右
   nudge(d) { if (this.mode === 'aim') this.setAim(this.aim + d); }
 
   _resize() {
@@ -296,16 +386,30 @@ export class PegGame {
   }
 
   // ---------------- 發射與物理 ----------------
+  currentStat() { return this.current ? orbStat(this.current, this.fx) : null; }
+
   fire() {
     if (this.mode !== 'aim' || !this.current) return;
-    const O = orbStat(this.current);
-    const sp = SPEED * this.mulProp('launch');
-    const floor = O.floorBounce + (this.anyProp('floorBounce') ? 1 : 0);
-    const mk = (a, r) => ({ x: LX, y: LY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r, pierce: O.pierce, split: O.split, floor, still: 0 });
-    this.balls = O.swarm ? Array.from({ length: O.swarm }, (_, i) => mk(this.aim + (i - (O.swarm - 1) / 2) * 0.1, 5)) : [mk(this.aim, O.big ? 14 : 8)];
+    const fx = this.fx;
+    const O = this.currentStat();
+    const self = (O.selfDmg || 0) + fx.selfDmgShot;
+    if (self) this.hurtPlayer(self, null, true);
+    if (O.createBombs) this._convert('b', O.createBombs, false);
+    if (O.createCrit) this._convert('c', O.createCrit, false);
+    if (O.createGold) this._convert('g', O.createGold, false);
+    if (O.createRefresh) this._convert('r', O.createRefresh, false);
+    if (O.discardPlus) this.discards += O.discardPlus;
+    const sp = SPEED * (O.launch || 1) * fx.launch;
+    const floor = (O.floorBounce || 0) + fx.floorAll;
+    const mk = (a, r) => ({ x: LX, y: LY, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, r, pierce: O.pierce || 0, split: O.split || 0, floor, still: 0, wdir: Math.cos(a) >= 0 ? 1 : -1 });
+    this.balls = O.swarm ? Array.from({ length: O.swarm }, (_, i) => mk(this.aim + (i - (O.swarm - 1) / 2) * 0.1, O.radius)) : [mk(this.aim, O.radius)];
     this.shotCount++;
-    this.shot = { O, hits: 0, crit: !!O.alwaysCrit, refresh: !!O.refresh, bonus: 0, t: 0, aoe: !!O.aoe, extraPoison: 0 };
-    this.R('shotStart', this.shot);
+    const nth = fx.nthCrit && this.shotCount % fx.nthCrit === 0;
+    this.shot = {
+      O, hits: 0, crit: !!O.alwaysCrit || !!nth || Math.random() < fx.critChance, refresh: !!O.refresh, bonus: 0, t: 0,
+      aoe: !!O.aoe, extraPoison: 0, wall: 0, rock: 0, first: 0, doubleLeft: O.doubleHits || 0, conv: 0, convC: 0,
+      bombAoe: 0, gambleMul: fx.gamble ? rnd(0.5, 2) : 1,
+    };
     for (const p of this.pegs) p.hit = false;
     this.mode = 'shoot';
     sfx.tap();
@@ -313,13 +417,15 @@ export class PegGame {
   }
 
   _physics(dt) {
-    const O = this.shot.O;
-    const g = GRAV * (O.heavy ? 1.5 : 1) * this.mulProp('gravity');
+    const s = this.shot, O = s.O, fx = this.fx;
+    const g = GRAV * (O.heavy ? 1.5 : 1) * (O.gravity || 1) * fx.gravity;
     const e = O.bouncy ? 0.95 : 0.72;
-    const magnet = O.magnet ? 700 : this.anyProp('magnetAll') ? 220 : 0;
+    const magnet = O.magnet ? 700 : fx.magnetStrong ? 900 : fx.magnetAll ? 220 : 0;
+    const multi = (O.multiChance || 0) + fx.multiAll;
     for (let bi = 0; bi < this.balls.length; bi++) {
       const b = this.balls[bi];
       b.vy += g * dt;
+      if (O.wind) b.vx += b.wdir * O.wind * dt;
       if (magnet) {
         let best = null, bd = 220 * 220;
         for (const p of this.pegs) if (!p.gone && p.type === 'c') { const d = (p.x - b.x) ** 2 + (p.y - b.y) ** 2; if (d < bd) { bd = d; best = p; } }
@@ -327,17 +433,24 @@ export class PegGame {
       }
       b.x += b.vx * dt;
       b.y += b.vy * dt;
-      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.9; }
-      if (b.x > BW - b.r) { b.x = BW - b.r; b.vx = -Math.abs(b.vx) * 0.9; }
+      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.9; s.wall++; }
+      if (b.x > BW - b.r) { b.x = BW - b.r; b.vx = -Math.abs(b.vx) * 0.9; s.wall++; }
       if (b.y < STRIP + b.r && b.vy < 0) { b.y = STRIP + b.r; b.vy = Math.abs(b.vy) * 0.8; }
       if (b.y > BH - b.r && b.floor > 0) { b.floor--; b.y = BH - b.r; b.vy = -Math.abs(b.vy) * 0.85 - 280; this._burst(b.x, BH - 4, '#f0a7ff', 6); }
-      for (const rk of this.rocks) this._bounce(b, rk.x, rk.y, rk.r, 0.6);
+      for (const rk of this.rocks) if (this._bounce(b, rk.x, rk.y, rk.r, 0.6)) s.rock++;
       for (const p of this.pegs) {
         if (p.gone) continue;
         const dx = b.x - p.x, dy = b.y - p.y, rr = b.r + p.r;
         if (dx * dx + dy * dy > rr * rr) continue;
         const first = !p.hit;
-        if (first) this._hitPeg(p, b);
+        if (first) {
+          this._hitPeg(p, b);
+          if (multi && this.balls.length < 14 && Math.random() < multi) {
+            const a = Math.atan2(b.vy, b.vx) + rnd(-1, 1);
+            const sp = Math.hypot(b.vx, b.vy);
+            this.balls.push({ ...b, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, split: 0 });
+          }
+        }
         if (p.gone) continue;
         if (b.pierce > 0 && p.type !== 'b') { if (first) b.pierce--; continue; }
         this._bounce(b, p.x, p.y, p.r, e);
@@ -353,19 +466,24 @@ export class PegGame {
     const dx = b.x - px, dy = b.y - py;
     const d = Math.hypot(dx, dy) || 0.001;
     const rr = b.r + pr;
-    if (d >= rr) return;
+    if (d >= rr) return false;
     const nx = dx / d, ny = dy / d;
     b.x = px + nx * rr; b.y = py + ny * rr;
     const vn = b.vx * nx + b.vy * ny;
-    if (vn < 0) { b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny; b.vx += rnd(-12, 12); }
+    if (vn < 0) { b.vx -= (1 + e) * vn * nx; b.vy -= (1 + e) * vn * ny; b.vx += rnd(-12, 12); return true; }
+    return false;
   }
 
   _explode(p) {
+    const fx = this.fx;
     p.gone = true;
-    const dmg = 20 + this.sumR('bombDamage');
+    const dmg = 20 + fx.bombDmg;
     this.shot.bonus += dmg;
+    this.shot.bombAoe += fx.bombAoe;
+    this.heal(fx.healBomb);
+    for (const f of this.foes) if (f.hp > 0) { f.burn += fx.bombBurn; f.weak += fx.bombWeak; }
     this._burst(p.x, p.y, '#ffb347', 26);
-    this.texts.push({ x: p.x, y: p.y, t: 0, s: `爆炸 +${dmg}`, c: '#ffb347' });
+    this.text(p.x, p.y, `爆炸 +${dmg}`, '#ffb347');
     for (const o of this.balls) {
       const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1;
       if (d < 130) { o.vx += (dx / d) * 520; o.vy += (dy / d) * 520 - 200; }
@@ -375,202 +493,366 @@ export class PegGame {
 
   _hitPeg(p, b) {
     p.hit = true;
-    const s = this.shot;
+    const s = this.shot, O = s.O, fx = this.fx;
     if (p.type === 'b') {
       p.bombHits++;
       sfx.bubble(0.15);
-      if (p.bombHits >= 2 || s.O.bombInstant || this.anyProp('bombInstant')) this._explode(p);
+      if (p.bombHits >= 2 || O.bombInstant || fx.bombInstant) this._explode(p);
       return;
     }
-    if (p.type === 'k') { p.gone = true; this._burst(p.x, p.y, '#333', 6); return; } // 墨汁釘：沒有傷害
-    s.hits++;
+    if (p.type === 'k') { p.gone = true; this._burst(p.x, p.y, '#333', 6); return; }
+    const n = s.doubleLeft > 0 ? 2 : 1;
+    if (s.doubleLeft > 0) s.doubleLeft--;
+    s.hits += n;
+    if (!s.first) s.first = (O.firstPeg || 0) + fx.firstPegAll;
     if (p.type === 't') {
       p.type = 'n'; p.base = 'n';
       this.tearsEarned++;
       this.run.tears++;
       sfx.pearl();
       this._burst(p.x, p.y, '#ff8fd0', 22);
-      this.texts.push({ x: p.x, y: p.y - 10, t: 0, s: '+1 人魚之淚', c: '#ffb3e1', big: true });
-    } else if (p.type === 'c') { s.crit = true; sfx.coin(); this._burst(p.x, p.y, '#ffd84a', 10); }
-    else if (p.type === 'r') { s.refresh = true; sfx.chime(); this._burst(p.x, p.y, '#7dff9b', 12); }
-    else if (p.type === 'g') {
-      const gold = Math.round(3 * this.mulProp('goldMul'));
-      this.run.gold += gold; this.goldEarned += gold;
+      this.text(p.x, p.y - 10, '+1 人魚之淚', '#ffb3e1', true);
+    } else if (p.type === 'c') {
+      s.crit = true;
+      s.bonus += fx.critPegFlat;
+      this.heal(fx.healCrit);
+      if (fx.goldCrit) this.addGold(fx.goldCrit);
       sfx.coin();
-      this.texts.push({ x: p.x, y: p.y, t: 0, s: `+${gold} 沙錢`, c: '#ffc93c' });
+      this._burst(p.x, p.y, '#ffd84a', 10);
+      if (O.critSplit && this.balls.length < 14) {
+        const sp = Math.hypot(b.vx, b.vy), a0 = Math.atan2(b.vy, b.vx);
+        for (const d of [-0.8, 0.8]) this.balls.push({ ...b, vx: Math.cos(a0 + d) * sp, vy: Math.sin(a0 + d) * sp, split: 0 });
+      }
+    } else if (p.type === 'r') {
+      s.refresh = true;
+      s.bonus += fx.refreshDmg;
+      if (fx.vortexCrit) s.crit = true;
+      sfx.chime();
+      this._burst(p.x, p.y, '#7dff9b', 12);
+    } else if (p.type === 'g') {
+      const g = this.addGold((3 + fx.goldPegFlat) * fx.goldPegMul);
+      s.bonus += fx.goldPegDmg;
+      sfx.coin();
+      this.text(p.x, p.y, `+${g} 沙錢`, '#ffc93c');
+    } else if (p.type === 'd') {
+      s.bonus += fx.durableDmg;
+      sfx.bubble(0.08);
     } else sfx.bubble(0.06);
-    this.R('pegHit', s, p);
+    if (O.convertBomb) { s.conv += n; if (s.conv >= O.convertBomb) { s.conv -= O.convertBomb; this._convert('b', 1, false); } }
+    if (O.convertCrit) { s.convC += n; if (s.convC >= O.convertCrit) { s.convC -= O.convertCrit; this._convert('c', 1, false); } }
     if (b.split > 1) {
-      const n = b.split;
+      const cnt = b.split;
       b.split = 0;
       const sp = Math.hypot(b.vx, b.vy), a0 = Math.atan2(b.vy, b.vx);
-      for (let i = 1; i < n; i++) {
+      for (let i = 1; i < cnt && this.balls.length < 14; i++) {
         const a = a0 + (i % 2 ? 1 : -1) * 0.7 * Math.ceil(i / 2);
         this.balls.push({ ...b, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, split: 0 });
       }
     }
   }
 
+  // 這一發的基本傷害（各目標的加成在 _dmgFor 裡算）
   shotDamage(s = this.shot) {
-    const O = s.O;
-    const base = (s.crit ? O.crit + this.sumProp('critPegBonus') : O.dmg) + this.sumProp('pegBonus');
-    const v = s.hits * base + Math.floor((O.stack || 0) * (s.hits * (s.hits - 1)) / 2) + s.bonus;
-    const d = { v };
-    this.R('shotDamage', s, d);
-    return Math.max(0, Math.round(d.v));
+    if (!s) return 0;
+    const O = s.O, fx = this.fx, r = this.run;
+    let per = (s.crit ? O.crit + fx.critPegBonus : O.dmg) + fx.pegBonus;
+    if (O.goldDmg) per += Math.floor(r.gold / O.goldDmg);
+    if (O.hpDmg) per += Math.floor((r.maxHp - r.hp) / O.hpDmg);
+    if (O.deckDmg) per += Math.floor(r.deck.length / O.deckDmg);
+    if (O.relicDmg) per += Math.floor(r.relics.length / O.relicDmg);
+    per = Math.max(0, per);
+    const h = s.hits;
+    let v = h * per + Math.floor((O.stack || 0) * (h * (h - 1)) / 2) + (fx.pegBonusHalf ? Math.floor(h / 2) : 0);
+    v += s.bonus + (h ? s.first : 0) + s.wall * fx.wallDmg + s.rock * fx.rockDmg + Math.floor(s.t * fx.momentum);
+    for (const [n, b] of fx.lists.hitsBonus || []) if (h >= n) v += b;
+    if (O.manyPegs && h >= O.manyPegs[0]) v += O.manyPegs[1];
+    if (s.crit) { v += fx.critFlat; v *= (1 + fx.critMulAll) * (O.critMul || 1); }
+    if (O.fewPegs && h > 0 && h <= O.fewPegs[0]) v *= O.fewPegs[1];
+    for (const [n, m] of fx.lists.fewAll || []) if (h > 0 && h <= n) v *= m;
+    if (this.shotCount === 1) { v *= fx.firstShotMul || 1; v += fx.firstShotFlat; }
+    for (const [n, b] of fx.lists.nthFlat || []) if (this.shotCount % n === 0) v += b;
+    for (const [n, m] of fx.lists.nthMul || []) if (this.shotCount % n === 0) v *= m;
+    if (fx.drum) v += Math.min(10, this.shotCount - 1) * fx.drum;
+    v += this.revengeBonus || 0;
+    if (s.aoe) v += fx.aoeBonus;
+    if (O.target === 'last') v += fx.lastBonus;
+    v *= fx.dmgMul * s.gambleMul;
+    const hpPct = r.hp / r.maxHp;
+    if (fx.lowHpDmg && hpPct < 0.3) v *= 1 + fx.lowHpDmg;
+    if (fx.bloodMoon) v *= 1 + (1 - hpPct);
+    for (const [n, p] of fx.lists.minimal || []) if (r.deck.length <= n) v *= 1 + p;
+    if (fx.relicPct) v *= 1 + fx.relicPct * r.relics.length;
+    return Math.max(0, Math.round(v));
   }
 
   _endShot() {
-    const s = this.shot;
-    const O = s.O;
+    const s = this.shot, O = s.O, fx = this.fx;
     for (const p of this.pegs) {
       if (!p.hit || p.type === 'b' || p.gone) continue;
       p.hp--;
       if (p.hp <= 0) p.gone = true;
     }
     const dmg = this.shotDamage(s);
-    if (O.gold) {
-      const g = Math.round(Math.floor(s.hits / O.gold) * this.mulProp('goldMul'));
-      if (g) { this.run.gold += g; this.goldEarned += g; this.texts.push({ x: BW / 2, y: STRIP + 40, t: 0, s: `+${g} 沙錢`, c: '#ffc93c' }); }
-    }
+    this.revengeBonus = 0;
+    if (O.gold) { const g = this.addGold(Math.floor(s.hits / O.gold)); if (g) this.text(BW / 2, STRIP + 40, `+${g} 沙錢`, '#ffc93c'); }
+    if (O.goldFlat) { const g = this.addGold(O.goldFlat); this.text(BW / 2, STRIP + 40, `+${g} 沙錢`, '#ffc93c'); }
     if (O.leech && s.hits >= O.leech) this.heal(Math.floor(s.hits / O.leech));
-    if (O.block) { const bl = Math.floor(s.hits / O.block); if (bl) { this.block += bl; this.texts.push({ x: 70, y: 110, t: 0, s: `格擋 +${bl}`, c: '#e7d3b0' }); } }
-    if (s.refresh) this._refreshBoard();
+    if (fx.leechAll && s.hits >= fx.leechAll) this.heal(Math.floor(s.hits / fx.leechAll));
+    if (O.heal) this.heal(O.heal);
+    if (O.cleanse) { this.poison = 0; this.burn = 0; }
+    if (!fx.noBlock) {
+      const bl = (O.block ? Math.floor(s.hits / O.block) : 0) + (O.blockFlat || 0);
+      if (bl) { this.block += bl; this.text(70, 110, `格擋 +${bl}`, '#e7d3b0'); }
+    }
+    if (O.thornsShot) this.thornsTurn += O.thornsShot;
+    if (O.dodge) this.dodgeNext = Math.max(this.dodgeNext, O.dodge);
+    for (const [n, k] of fx.lists.manyPoison || []) if (s.hits >= n) s.extraPoison += k;
+    if (O.oneShot && this.current.idx >= 0) this.usedOneShot.add(this.current.idx);
+    if (O.refund) this.drawPile.push({ ...this.current });
+    if (O.restorePegs) this._restore(O.restorePegs);
+    if (fx.restoreShot) this._restore(fx.restoreShot);
+    if (s.refresh || (fx.refreshOn && this.shotCount === fx.refreshOn)) this._refreshBoard();
     else if (this.pegs.filter((p) => !p.gone && p.type !== 'k').length < this.pegs.length * 0.15) this._refreshBoard();
     this.pending = { dmg, s };
     this.mode = 'resolve';
     this.timer = 0;
   }
 
+  _dmgFor(f, base, s) {
+    const fx = this.fx, O = s.O;
+    let v = base;
+    if (f.elite) v *= 1 + fx.eliteDmg;
+    else if (f.boss) v *= 1 + fx.bossDmg;
+    else v *= 1 + fx.normalDmg;
+    const low = f.hp < f.maxHp * 0.3;
+    if (low && O.execute) v *= O.execute;
+    if (low && fx.executeBonus) v *= 1 + fx.executeBonus;
+    if (f.poison > 0) v *= 1 + fx.poisonedDmg;
+    if (f.burn > 0) v *= 1 + fx.burnedDmg;
+    if (f.frozen > 0) v *= 1 + fx.frozenDmg;
+    if (f.vuln > 0) v *= 1.5 + fx.vulnMul;
+    if (f.armor) v += fx.armoredBonus;
+    return Math.max(0, Math.round(v));
+  }
+
   _damageFoe(f, amount, pierce) {
+    if (f.hp <= 0) return 0;
     let n = amount;
     if (!pierce) {
       n = Math.max(0, n - (f.armor || 0));
-      const sh = Math.min(f.shield, n);
-      f.shield -= sh;
-      n -= sh;
+      if (f.shield > 0) {
+        const mul = this.fx.shieldBreak || 1;
+        const used = Math.min(f.shield, n * mul);
+        f.shield -= used;
+        n -= Math.ceil(used / mul);
+      }
     }
+    n = Math.max(0, n);
     f.hp = Math.max(0, f.hp - n);
     f.shake = 0.4;
-    if (f.thorns && amount > 0) this.hurtPlayer(f.thorns, true);
-    if (f.hp <= 0) { this.R('kill', f); this._burst(slotX(f.pos), 140, f.color, 20); }
+    if (f.thorns && amount > 0) this.hurtPlayer(f.thorns, null, true);
+    if (f.hp <= 0) this._onKill(f);
     return n;
+  }
+
+  _onKill(f) {
+    const fx = this.fx;
+    this.heal(fx.healKill);
+    const gk = fx.goldKill + (this.shot?.O?.goldKill || 0);
+    if (gk) this.addGold(gk);
+    const others = this.foes.filter((o) => o !== f && o.hp > 0);
+    if (fx.poisonSpread && f.poison > 0) for (const o of others) o.poison += f.poison;
+    if (fx.burnSpread && f.burn > 0) for (const o of others) o.burn += f.burn;
+    if (f.split && FOES[f.split]) {
+      const pos = this._freePos(f.pos);
+      if (pos) { this.foes.push(makeFoe(f.split, pos, this.fx.enemyHp)); this.text(slotX(pos), 60, '分裂！', '#ce93d8'); }
+    }
+    this._burst(slotX(f.pos), 140, f.color, 20);
   }
 
   _applyDamage() {
     const { dmg, s } = this.pending;
-    const O = s.O;
+    const O = s.O, fx = this.fx;
     const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
     if (!alive.length) return;
-    const targets = s.aoe ? alive : [O.target === 'last' ? alive[alive.length - 1] : alive[0]];
+    let targets;
+    if (s.aoe) targets = alive;
+    else if (O.target === 'last') targets = [alive[alive.length - 1]];
+    else if (O.target === 'lowest') targets = [[...alive].sort((a, b) => a.hp - b.hp)[0]];
+    else targets = [alive[0]];
+    const per = (k) => (O[k] && s.hits >= O[k] ? Math.floor(s.hits / O[k]) : 0);
     for (const f of targets) {
-      const real = this._damageFoe(f, dmg, O.armorPierce);
-      this.texts.push({ x: slotX(f.pos), y: 90, t: 0, s: `-${real}`, c: s.crit ? '#ffd84a' : '#ffffff', big: true });
-      if (O.poison && s.hits >= O.poison) f.poison += Math.floor(s.hits / O.poison);
-      if (s.extraPoison) f.poison += s.extraPoison;
-      if (O.freeze && s.hits > 0) f.frozen += O.freeze + this.sumProp('freezeBonus');
-    }
-    if (O.chain && !s.aoe) {
-      const next = alive.find((f) => f !== targets[0] && f.hp > 0);
-      if (next) {
-        const c = Math.floor(dmg * (this.anyProp('chainFull') ? 1 : 0.5));
-        const real = this._damageFoe(next, c, O.armorPierce);
-        this.texts.push({ x: slotX(next.pos), y: 110, t: 0, s: `連鎖 -${real}`, c: '#fde047' });
+      const real = this._damageFoe(f, this._dmgFor(f, dmg, s), O.armorPierce);
+      this.text(slotX(f.pos), 90, `-${real}`, s.crit ? '#ffd84a' : '#ffffff', true);
+      if (s.hits > 0) {
+        f.poison += per('poison') + s.extraPoison;
+        f.burn += per('burn');
+        if (O.freeze) f.frozen += O.freeze + fx.freezeBonus;
+        if (O.weak) f.weak += O.weak;
+        if (O.vuln) f.vuln += O.vuln;
+      }
+      if (s.crit) {
+        f.poison += fx.critPoison; f.burn += fx.critBurn; f.vuln += fx.critVuln;
+        if (fx.critFreezeChance && Math.random() < fx.critFreezeChance) f.frozen += 1;
+      }
+      if (O.knockback && f.hp > 0) {
+        for (let k = 0; k < O.knockback; k++) if (f.pos < 5 && !this.foes.some((o) => o !== f && o.hp > 0 && o.pos === f.pos + 1)) f.pos++;
       }
     }
+    if ((O.chain || O.chainAll) && !s.aoe) {
+      const rest = alive.filter((f) => f !== targets[0] && f.hp > 0);
+      const list = O.chainAll ? rest : rest.slice(0, 1);
+      const c = Math.floor(dmg * (fx.chainFull ? 1 : 0.5));
+      for (const f of list) {
+        const real = this._damageFoe(f, this._dmgFor(f, c, s), O.armorPierce);
+        this.text(slotX(f.pos), 110, `連鎖 -${real}`, '#fde047');
+      }
+    }
+    if (s.bombAoe) for (const f of this.foes) if (f.hp > 0) this._damageFoe(f, s.bombAoe, true);
     sfx.tap();
   }
 
-  hurtPlayer(n, raw) {
+  hurtPlayer(n, foe, raw) {
+    const fx = this.fx;
     let dmg = n;
     if (!raw) {
-      for (const id of this.run.relics) { const fn = RELICS[id]?.hurt; if (fn) dmg = fn(this, dmg); }
-      if (this.firstHitShield && dmg > 0) { this.firstHitShield = false; this.texts.push({ x: 70, y: 90, t: 0, s: '鱗甲擋下了', c: '#e7d3b0' }); return; }
+      if (Math.random() < Math.min(0.6, fx.dodge) || (this.dodgeNext && Math.random() < this.dodgeNext)) {
+        this.dodgeNext = 0;
+        this.text(70, 90, '閃避！', '#e0e0e0', true);
+        return;
+      }
+      this.dodgeNext = 0;
+      dmg -= fx.dmgReduce;
+      if (foe) dmg -= foe.pos <= 1 ? fx.meleeReduce : fx.rangedReduce;
+      for (const [over, red] of fx.lists.bigHitReduce || []) if (n > over) dmg -= red;
+      dmg = Math.max(0, dmg);
+      if (this.firstHitShield && dmg > 0) { this.firstHitShield = false; this.text(70, 90, '鱗甲擋下了', '#e7d3b0'); return; }
       const bl = Math.min(this.block, dmg);
       this.block -= bl;
       dmg -= bl;
-      if (dmg <= 0) { this.texts.push({ x: 70, y: 90, t: 0, s: '格擋', c: '#e7d3b0' }); return; }
+      const thorns = fx.thorns + this.thornsTurn + (foe && foe.pos <= 1 ? fx.meleeThorns : 0);
+      if (foe && thorns > 0) this._damageFoe(foe, thorns, true);
+      if (dmg <= 0) { this.text(70, 90, '格擋', '#e7d3b0'); return; }
+      if (fx.revenge) this.revengeBonus = fx.revenge;
     }
     this.run.hp = Math.max(0, this.run.hp - dmg);
     this.hurt = 0.4;
-    this.texts.push({ x: 70, y: 90, t: 0, s: `-${dmg}`, c: '#ff6b6b', big: true });
+    this.text(70, 90, `-${dmg}`, '#ff6b6b', true);
     this._checkBell();
   }
 
   _checkBell() {
-    if (this.run.hp <= 0 && this.has('bell') && !this.run.bellUsed) {
-      this.run.bellUsed = true;
+    if (this.run.hp <= 0 && (this.run.bellUsed || 0) < this.fx.bell) {
+      this.run.bellUsed = (this.run.bellUsed || 0) + 1;
       this.run.hp = 1;
-      this.texts.push({ x: 110, y: 60, t: 0, s: '潛水鐘救了你！', c: '#fde047', big: true });
+      this.text(110, 60, '潛水鐘救了你！', '#fde047', true);
     }
   }
 
   _freePos(from) {
     for (let p = from; p >= 1; p--) if (!this.foes.some((o) => o.hp > 0 && o.pos === p)) return p;
+    for (let p = from + 1; p <= 5; p++) if (!this.foes.some((o) => o.hp > 0 && o.pos === p)) return p;
     return 0;
   }
 
   _enemyTurn() {
+    const fx = this.fx;
     const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
     for (const f of alive) {
       if (f.hp <= 0) continue;
       f.turn++;
       if (f.poison > 0) {
-        const pd = f.poison + this.sumProp('poisonBonus');
+        const pd = f.poison + fx.poisonBonus;
         f.hp = Math.max(0, f.hp - pd);
         f.poison--;
-        this.texts.push({ x: slotX(f.pos), y: 70, t: 0, s: `毒 -${pd}`, c: '#7bd84a' });
-        if (f.hp <= 0) { this.R('kill', f); continue; }
+        this.text(slotX(f.pos), 70, `毒 -${pd}`, '#7bd84a');
+        if (f.hp <= 0) { this._onKill(f); continue; }
       }
-      if (f.frozen > 0) { f.frozen--; this.texts.push({ x: slotX(f.pos), y: 70, t: 0, s: '冰凍', c: '#b9f0ff' }); continue; }
+      if (f.burn > 0) {
+        const bd = f.burn + fx.burnBonus;
+        f.hp = Math.max(0, f.hp - bd);
+        f.burn = Math.floor(f.burn / 2);
+        this.text(slotX(f.pos), 54, `燒 -${bd}`, '#ff7043');
+        if (f.hp <= 0) { this._onKill(f); continue; }
+      }
+      if (f.frozen > 0) {
+        f.frozen--;
+        if (f.weak > 0) f.weak--;
+        if (f.vuln > 0) f.vuln--;
+        this.text(slotX(f.pos), 70, '冰凍', '#b9f0ff');
+        continue;
+      }
+      if (f.enrage) f.atk += f.enrage;
       if (f.shieldGain) f.shield += f.shieldGain;
       if (f.heal) {
         const hurtOne = this.foes.filter((o) => o.hp > 0 && o.hp < o.maxHp).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-        if (hurtOne) { hurtOne.hp = Math.min(hurtOne.maxHp, hurtOne.hp + f.heal); this.texts.push({ x: slotX(hurtOne.pos), y: 70, t: 0, s: `+${f.heal}`, c: '#86efac' }); }
+        if (hurtOne) { hurtOne.hp = Math.min(hurtOne.maxHp, hurtOne.hp + f.heal); this.text(slotX(hurtOne.pos), 70, `+${f.heal}`, '#86efac'); }
       }
       if (f.summon && f.turn % f.summon[1] === 0 && this.foes.filter((o) => o.hp > 0).length < 5) {
         const pos = this._freePos(5);
-        if (pos) { this.foes.push(makeFoe(f.summon[0], pos)); this.texts.push({ x: slotX(pos), y: 60, t: 0, s: '召喚！', c: '#ff9ccb' }); }
+        if (pos) { this.foes.push(makeFoe(f.summon[0], pos, fx.enemyHp)); this.text(slotX(pos), 60, '召喚！', '#ff9ccb'); }
       }
-      if (f.bombs && f.turn % f.bombs[1] === 0) { this._convert('b', f.bombs[0], false); this.texts.push({ x: BW / 2, y: STRIP + 60, t: 0, s: '台上出現了炸彈！', c: '#ffb347' }); }
-      if (f.ink && f.turn % f.ink[1] === 0) { this._convert('k', f.ink[0], false); this.texts.push({ x: BW / 2, y: STRIP + 60, t: 0, s: '墨汁蓋住了釘子！', c: '#a3a3a3' }); }
+      if (f.bombs && f.turn % f.bombs[1] === 0) {
+        if (fx.enemyBombToGold) { this._convert('g', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '炸彈被拆成沙錢了！', '#ffc93c'); }
+        else { this._convert('b', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '台上出現了炸彈！', '#ffb347'); }
+      }
+      if (f.ink && f.turn % f.ink[1] === 0 && !fx.inkImmune) { this._convert('k', f.ink[0], false); this.text(BW / 2, STRIP + 60, '墨汁蓋住了釘子！', '#a3a3a3'); }
+      const atk = Math.max(0, Math.round(f.atk * (f.weak > 0 ? Math.max(0.2, 0.6 - fx.weakMul) : 1)));
       if (f.explode) {
         if (f.pos <= 1) {
-          this.hurtPlayer(f.atk);
+          this.hurtPlayer(atk, f);
           f.hp = 0;
           this._burst(slotX(f.pos), 140, '#ffb347', 30);
-          this.texts.push({ x: slotX(f.pos), y: 70, t: 0, s: '自爆！', c: '#ffb347' });
+          this.text(slotX(f.pos), 70, '自爆！', '#ffb347');
           continue;
         }
       } else if (f.pos <= (f.range || 1)) {
-        this.hurtPlayer(f.atk);
-        if (f.poisonHit) this.poison += f.poisonHit;
+        this.hurtPlayer(atk, f);
+        if (f.poisonHit && !fx.poisonImmune) this.poison += f.poisonHit;
+        if (f.burnHit) this.burn += f.burnHit;
+        if (f.weak > 0) f.weak--;
+        if (f.vuln > 0) f.vuln--;
         continue;
       }
-      if (!f.static) {
+      if (!f.static && !(fx.slowFoes && f.turn % 2 === 1)) {
         for (let k = 0; k < (f.speed || 1); k++) {
           if (f.pos > 1 && !this.foes.some((o) => o !== f && o.hp > 0 && o.pos === f.pos - 1)) f.pos--;
         }
       }
+      if (f.weak > 0) f.weak--;
+      if (f.vuln > 0) f.vuln--;
     }
+    this.thornsTurn = 0;
     this.block = 0;
   }
 
   _playerTurnStart() {
+    const fx = this.fx;
     if (this.poison > 0) {
-      const pd = this.poison;
+      const pd = fx.poisonHalf ? Math.ceil(this.poison / 2) : this.poison;
       this.poison--;
       this.run.hp = Math.max(0, this.run.hp - pd);
-      this.texts.push({ x: 70, y: 110, t: 0, s: `毒 -${pd}`, c: '#7bd84a' });
-      this._checkBell();
+      this.text(70, 110, `毒 -${pd}`, '#7bd84a');
     }
-    this.R('turnStart');
+    if (this.burn > 0) {
+      const bd = this.burn;
+      this.burn = Math.floor(this.burn / 2);
+      this.run.hp = Math.max(0, this.run.hp - bd);
+      this.text(70, 126, `燒 -${bd}`, '#ff7043');
+    }
+    this._checkBell();
+    this.heal(fx.healTurn);
+    if (!fx.noBlock) {
+      this.block += fx.blockTurn;
+      if (fx.lowHpBlock && this.run.hp < this.run.maxHp * 0.2) this.block += fx.lowHpBlock;
+    }
   }
 
   intent(f) {
     if (f.frozen > 0) return '冰凍中';
-    if (f.explode) return f.pos <= 1 ? `自爆 ${f.atk}` : '靠近中';
-    if (f.pos <= (f.range || 1)) return `攻擊 ${f.atk}${f.poisonHit ? `・毒${f.poisonHit}` : ''}`;
+    const atk = Math.round(f.atk * (f.weak > 0 ? Math.max(0.2, 0.6 - this.fx.weakMul) : 1));
+    if (f.explode) return f.pos <= 1 ? `自爆 ${atk}` : '靠近中';
+    if (f.pos <= (f.range || 1)) return `攻擊 ${atk}${f.poisonHit ? `・毒${f.poisonHit}` : ''}${f.burnHit ? `・燒${f.burnHit}` : ''}`;
     return f.static ? '待命' : '前進';
   }
 
@@ -612,12 +894,17 @@ export class PegGame {
   }
 
   _win() {
+    if (this.mode === 'won') return;
+    const fx = this.fx;
     this.mode = 'won';
-    this.R('battleEnd');
+    this.heal(fx.healEnd + (this.discardsUsed === 0 ? fx.noDiscardHeal : 0));
+    if (fx.goldBattle) this.addGold(fx.goldBattle);
+    if (fx.interest) this.run.gold += Math.floor(this.run.gold * fx.interest);
+    if (this.kind === 'elite' && fx.eliteMaxHp) { this.run.maxHp += fx.eliteMaxHp; this.run.hp += fx.eliteMaxHp; }
     if (this.kind === 'boss' && Math.random() < 0.5) {
       this.run.tears++;
       this.tearsEarned++;
-      this.texts.push({ x: BW / 2, y: 110, t: 0, s: 'Boss 掉落：人魚之淚！', c: '#ffb3e1', big: true });
+      this.text(BW / 2, 110, 'Boss 掉落：人魚之淚！', '#ffb3e1', true);
     }
     sfx.chime();
     this.hooks.onBattleWon?.({ kind: this.kind, gold: this.goldEarned, tears: this.tearsEarned });
@@ -626,344 +913,45 @@ export class PegGame {
   _burst(x, y, color, n) {
     if (coarse) n = Math.ceil(n / 2);
     for (let i = 0; i < n; i++) {
-      const a = Math.random() * TAU, s = rnd(60, 220);
-      this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 80, t: 0, life: rnd(0.4, 0.8), color });
+      const a = Math.random() * TAU, sp = rnd(60, 220);
+      this.particles.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 80, t: 0, life: rnd(0.4, 0.8), color });
     }
   }
 
-  // 瞄準線：模擬到第 N 次碰撞（遺物「海鷗羽毛」為 2 次）
+  // 瞄準線：模擬到第 N 次碰撞
   _preview() {
     const pts = [];
-    const O = orbStat(this.current);
+    const O = this.currentStat();
+    const fx = this.fx;
     let x = LX, y = LY;
-    const sp = SPEED * this.mulProp('launch');
+    const sp = SPEED * (O.launch || 1) * fx.launch;
     let vx = Math.cos(this.aim) * sp, vy = Math.sin(this.aim) * sp;
-    const g = GRAV * (O.heavy ? 1.5 : 1) * this.mulProp('gravity');
-    const maxHits = this.anyProp('preview') ? 2 : 1;
+    const wdir = vx >= 0 ? 1 : -1;
+    const g = GRAV * (O.heavy ? 1.5 : 1) * (O.gravity || 1) * fx.gravity;
+    const maxHits = Math.max(1, fx.preview || 1);
+    const r = O.radius;
     const dt = 1 / 60;
     let hits = 0;
     const touched = new Set();
-    for (let i = 0; i < 150 && hits < maxHits; i++) {
-      vy += g * dt; x += vx * dt; y += vy * dt;
-      if (x < 8 || x > BW - 8) { vx = -vx; x = Math.max(8, Math.min(BW - 8, x)); }
+    for (let i = 0; i < 180 && hits < maxHits; i++) {
+      vy += g * dt;
+      if (O.wind) vx += wdir * O.wind * dt;
+      x += vx * dt; y += vy * dt;
+      if (x < r || x > BW - r) { vx = -vx; x = Math.max(r, Math.min(BW - r, x)); }
       pts.push([x, y]);
       if (y > BH) break;
       for (const p of this.pegs) {
         if (p.gone || touched.has(p)) continue;
         const dx = x - p.x, dy = y - p.y, d = Math.hypot(dx, dy);
-        if (d < p.r + 8) {
+        if (d < p.r + r) {
           touched.add(p); hits++;
           const nx = dx / d, ny = dy / d, vn = vx * nx + vy * ny;
           if (vn < 0) { vx -= 1.72 * vn * nx; vy -= 1.72 * vn * ny; }
           break;
         }
       }
-      if (this.rocks.some((r) => Math.hypot(r.x - x, r.y - y) < r.r + 8)) break;
+      if (this.rocks.some((rk) => Math.hypot(rk.x - x, rk.y - y) < rk.r + r)) break;
     }
     return pts;
-  }
-
-  // ---------------- 繪製 ----------------
-  _draw(now) {
-    const ctx = this.ctx;
-    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-    ctx.fillStyle = '#031423';
-    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
-    if (!this.foes) return;
-    ctx.translate(this.ox, this.oy);
-    ctx.scale(this.sc, this.sc);
-    ctx.save();
-    ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(0, 0, BW, BH, 18); else ctx.rect(0, 0, BW, BH); ctx.clip();
-
-    let g = ctx.createLinearGradient(0, 0, 0, STRIP);
-    g.addColorStop(0, this.bg[0]); g.addColorStop(1, this.bg[1]);
-    ctx.fillStyle = g; ctx.fillRect(0, 0, BW, STRIP);
-    ctx.fillStyle = this.act === 2 ? '#3b3552' : this.act === 1 ? '#e7b9a8' : '#d9c08a';
-    ctx.fillRect(0, STRIP - 26, BW, 26);
-    g = ctx.createLinearGradient(0, STRIP, 0, BH);
-    g.addColorStop(0, '#0a2f4a'); g.addColorStop(1, '#04192b');
-    ctx.fillStyle = g; ctx.fillRect(0, STRIP, BW, BH - STRIP);
-
-    this._drawBattle(ctx, now);
-    this._drawBoard(ctx, now);
-
-    for (const p of this.particles) {
-      ctx.globalAlpha = 1 - p.t / p.life;
-      ctx.fillStyle = p.color;
-      ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, TAU); ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    for (const t of this.texts) {
-      ctx.globalAlpha = 1 - t.t / 1.2;
-      ctx.font = `800 ${t.big ? 28 : 18}px "M PLUS Rounded 1c", system-ui`;
-      ctx.textAlign = 'center';
-      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,20,40,0.8)';
-      ctx.strokeText(t.s, t.x, t.y - t.t * 40);
-      ctx.fillStyle = t.c; ctx.fillText(t.s, t.x, t.y - t.t * 40);
-    }
-    ctx.globalAlpha = 1;
-    ctx.restore();
-  }
-
-  _drawBattle(ctx, now) {
-    const base = STRIP - 30;
-    const hx = 70, hy = base - 34 + Math.sin(now * 2) * 3;
-    ctx.save();
-    if (this.hurt > 0) ctx.translate(Math.sin(now * 80) * 4, 0);
-    ctx.fillStyle = '#ffd36e';
-    ctx.beginPath(); ctx.arc(hx, hy, 28, 0, TAU); ctx.fill();
-    ctx.strokeStyle = '#d8f4ff'; ctx.lineWidth = 3;
-    ctx.beginPath(); ctx.arc(hx, hy - 4, 34, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
-    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx + 10, hy - 6, 7, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#10202c'; ctx.beginPath(); ctx.arc(hx + 12, hy - 6, 4, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#ff9a5c';
-    ctx.beginPath(); ctx.moveTo(hx - 26, hy); ctx.lineTo(hx - 42, hy - 12); ctx.lineTo(hx - 42, hy + 12); ctx.fill();
-    ctx.restore();
-    this._hpBar(ctx, hx - 40, base + 4, 80, this.run.hp, this.run.maxHp, '#4ade80');
-    this._status(ctx, hx - 40, base - 84, [[this.block, '盾', '#e7d3b0'], [this.poison, '毒', '#7bd84a']]);
-
-    for (const f of this.foes) {
-      if (f.hp <= 0) continue;
-      const x = slotX(f.pos) + (f.shake > 0 ? Math.sin(now * 90) * 5 : 0);
-      this._drawFoe(ctx, f, x, base, now);
-      this._hpBar(ctx, x - 36, base + 4, 72, f.hp, f.maxHp, '#ff6b6b');
-      ctx.font = '700 12px "M PLUS Rounded 1c", system-ui';
-      ctx.textAlign = 'center';
-      const top = f.boss ? base - 148 : f.elite ? base - 108 : base - 86;
-      ctx.fillStyle = '#fff4c2';
-      ctx.fillText(f.name, x, top - 14);
-      ctx.fillStyle = f.frozen ? '#b9f0ff' : '#ffd1d1';
-      ctx.fillText(this.intent(f), x, top);
-      this._status(ctx, x - 36, top + 4, [[f.shield, '盾', '#93c5fd'], [f.armor || 0, '甲', '#cbd5e1'], [f.poison, '毒', '#7bd84a'], [f.frozen, '凍', '#b9f0ff']]);
-    }
-  }
-
-  _status(ctx, x, y, list) {
-    let dx = 0;
-    ctx.font = '700 11px system-ui';
-    for (const [v, label, c] of list) {
-      if (!v) continue;
-      ctx.fillStyle = 'rgba(0,0,0,0.5)';
-      ctx.fillRect(x + dx, y, 34, 14);
-      ctx.fillStyle = c; ctx.textAlign = 'left';
-      ctx.fillText(`${label}${v}`, x + dx + 3, y + 11);
-      dx += 37;
-    }
-  }
-
-  _drawFoe(ctx, f, x, base, now) {
-    const s = f.boss ? 1.5 : f.elite ? 1.25 : 1;
-    ctx.save();
-    ctx.translate(x, base);
-    ctx.scale(s, s);
-    ctx.fillStyle = f.color;
-    ctx.strokeStyle = f.color;
-    const eyes = (x1, y1, x2, y2, r = 6) => this._eyes(ctx, x1, y1, x2, y2, r);
-    switch (f.look) {
-      case 'urchin': {
-        const y = -30;
-        ctx.lineWidth = 3;
-        for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU + now * 0.5; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 16, y + Math.sin(a) * 16); ctx.lineTo(Math.cos(a) * 30, y + Math.sin(a) * 30); ctx.stroke(); }
-        ctx.beginPath(); ctx.arc(0, y, 20, 0, TAU); ctx.fill();
-        eyes(-7, y - 3, 7, y - 3);
-        break;
-      }
-      case 'crab': {
-        ctx.beginPath(); ctx.ellipse(0, -22, 30, 20, 0, Math.PI, 0); ctx.fill();
-        ctx.fillRect(-30, -24, 60, 8);
-        for (const sd of [-1, 1]) { ctx.beginPath(); ctx.ellipse(sd * 34, -38 + Math.sin(now * 3 + sd) * 2, 12, 9, sd * 0.5, 0, TAU); ctx.fill(); }
-        ctx.fillStyle = '#9aa4b0'; ctx.fillRect(-20, -46, 40, 6);
-        eyes(-9, -50, 9, -50);
-        break;
-      }
-      case 'jelly': {
-        ctx.lineWidth = 2.5;
-        for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(-14 + i * 7, -30); for (let k = 1; k <= 4; k++) ctx.lineTo(-14 + i * 7 + Math.sin(now * 3 + i + k) * 4, -30 + k * 7); ctx.stroke(); }
-        ctx.globalAlpha = 0.85;
-        ctx.beginPath(); ctx.arc(0, -36, 22, Math.PI, 0); ctx.closePath(); ctx.fill();
-        ctx.globalAlpha = 1;
-        eyes(-7, -42, 7, -42, 5);
-        break;
-      }
-      case 'hermit': {
-        ctx.fillStyle = '#e7d3b0';
-        ctx.beginPath(); ctx.arc(-6, -40, 26, 0, TAU); ctx.fill();
-        ctx.strokeStyle = '#b08a5a'; ctx.lineWidth = 3;
-        ctx.beginPath(); for (let i = 0; i < 30; i++) { const a = i * 0.4, r = 22 * (1 - i / 32); const px = -6 + Math.cos(a) * r, py = -40 + Math.sin(a) * r; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); } ctx.stroke();
-        ctx.fillStyle = f.color;
-        ctx.beginPath(); ctx.ellipse(18, -18, 16, 12, 0, 0, TAU); ctx.fill();
-        ctx.beginPath(); ctx.ellipse(32, -30, 9, 7, 0.4, 0, TAU); ctx.fill();
-        eyes(14, -30, 24, -30, 4);
-        break;
-      }
-      case 'puffer': {
-        const puff = 1 + Math.max(0, Math.sin(now * 2)) * 0.1;
-        ctx.lineWidth = 2;
-        for (let i = 0; i < 12; i++) { const a = (i / 12) * TAU; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 18 * puff, -26 + Math.sin(a) * 18 * puff); ctx.lineTo(Math.cos(a) * 24 * puff, -26 + Math.sin(a) * 24 * puff); ctx.stroke(); }
-        ctx.beginPath(); ctx.arc(0, -26, 19 * puff, 0, TAU); ctx.fill();
-        if (f.explode) { ctx.fillStyle = '#ff3b30'; ctx.beginPath(); ctx.arc(0, -48, 3 + Math.sin(now * 12) * 1.5, 0, TAU); ctx.fill(); }
-        eyes(-7, -30, 7, -30, 5);
-        break;
-      }
-      case 'lion': {
-        ctx.lineWidth = 3;
-        for (let i = 0; i < 7; i++) { const a = -Math.PI * 0.9 + i * 0.3; ctx.strokeStyle = i % 2 ? '#fff' : f.color; ctx.beginPath(); ctx.moveTo(0, -28); ctx.lineTo(Math.cos(a) * 34, -28 + Math.sin(a) * 34); ctx.stroke(); }
-        ctx.fillStyle = f.color;
-        ctx.beginPath(); ctx.ellipse(0, -26, 22, 14, 0, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#fff'; for (const bx of [-8, 4]) ctx.fillRect(bx, -38, 3, 24);
-        eyes(-12, -28, -12, -28, 5);
-        break;
-      }
-      case 'ray': {
-        const flap = Math.sin(now * 3) * 8;
-        ctx.beginPath(); ctx.moveTo(-36, -24 + flap); ctx.quadraticCurveTo(0, -50, 36, -24 + flap); ctx.quadraticCurveTo(0, -10, -36, -24 + flap); ctx.fill();
-        ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(0, 0); ctx.stroke();
-        eyes(-8, -32, 8, -32, 4);
-        break;
-      }
-      case 'eel': {
-        ctx.lineWidth = 16; ctx.lineCap = 'round';
-        ctx.beginPath();
-        for (let i = 0; i <= 10; i++) { const yy = -10 - i * 6; const xx = Math.sin(now * 3 + i * 0.7) * 10; i ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); }
-        ctx.stroke();
-        const hxx = Math.sin(now * 3 + 7) * 10;
-        if (f.boss) { ctx.fillStyle = '#fff59d'; for (let i = 0; i < 3; i++) { ctx.beginPath(); ctx.arc(hxx - 10 + i * 10, -84, 3, 0, TAU); ctx.fill(); } }
-        eyes(hxx - 6, -72, hxx + 6, -72);
-        break;
-      }
-      case 'anemone': {
-        ctx.lineWidth = 5; ctx.lineCap = 'round';
-        for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i - 4.5) * 0.2 + Math.sin(now * 1.5 + i) * 0.1; ctx.beginPath(); ctx.moveTo(0, -14); ctx.lineTo(Math.cos(a) * 34, -14 + Math.sin(a) * 34); ctx.stroke(); }
-        ctx.fillStyle = '#c2185b'; ctx.beginPath(); ctx.ellipse(0, -10, 22, 12, 0, 0, TAU); ctx.fill();
-        eyes(-7, -12, 7, -12, 4);
-        break;
-      }
-      case 'angler': {
-        ctx.beginPath(); ctx.ellipse(0, -28, 28, 22, 0, 0, TAU); ctx.fill();
-        ctx.lineWidth = 2; ctx.strokeStyle = '#9aa4b0';
-        ctx.beginPath(); ctx.moveTo(-8, -48); ctx.quadraticCurveTo(-26, -76, -40, -60); ctx.stroke();
-        ctx.fillStyle = `rgba(255,241,118,${0.6 + Math.sin(now * 4) * 0.3})`;
-        ctx.beginPath(); ctx.arc(-40, -58, 6, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#fff'; for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.moveTo(-22 + i * 5, -22); ctx.lineTo(-20 + i * 5, -14); ctx.lineTo(-18 + i * 5, -22); ctx.fill(); }
-        eyes(-12, -36, -12, -36, 6);
-        break;
-      }
-      case 'shark': {
-        ctx.beginPath(); ctx.ellipse(0, -28, 40, 16, 0, 0, TAU); ctx.fill();
-        ctx.beginPath(); ctx.moveTo(-4, -42); ctx.lineTo(8, -66); ctx.lineTo(16, -40); ctx.fill();
-        ctx.beginPath(); ctx.moveTo(36, -28); ctx.lineTo(54, -46); ctx.lineTo(50, -24); ctx.lineTo(56, -10); ctx.fill();
-        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.ellipse(-6, -20, 30, 7, 0, 0, TAU); ctx.fill();
-        eyes(-26, -32, -26, -32, 5);
-        break;
-      }
-      case 'octo': {
-        ctx.lineWidth = 7; ctx.lineCap = 'round';
-        for (let i = 0; i < 8; i++) { const bx = (i - 3.5) * 8; ctx.beginPath(); ctx.moveTo(bx, -24); ctx.quadraticCurveTo(bx * 2 + Math.sin(now * 2 + i) * 8, -8, bx * 2.4, 0); ctx.stroke(); }
-        ctx.beginPath(); ctx.ellipse(-16, -44, 18, 22, 0, 0, TAU); ctx.fill();
-        ctx.beginPath(); ctx.ellipse(16, -44, 18, 22, 0, 0, TAU); ctx.fill();
-        eyes(-22, -42, -10, -42, 4); eyes(10, -42, 22, -42, 4);
-        break;
-      }
-      case 'squid': {
-        ctx.lineWidth = 9; ctx.lineCap = 'round';
-        for (let i = 0; i < 8; i++) { const bx = (i - 3.5) * 10; ctx.beginPath(); ctx.moveTo(bx, -40); ctx.quadraticCurveTo(bx * 2 + Math.sin(now * 2 + i) * 12, -10, bx * 2.6 + Math.sin(now * 2.5 + i) * 10, 0); ctx.stroke(); }
-        ctx.beginPath(); ctx.ellipse(0, -80, 40, 52, 0, 0, TAU); ctx.fill();
-        ctx.beginPath(); ctx.moveTo(-40, -110); ctx.lineTo(0, -150); ctx.lineTo(40, -110); ctx.fill();
-        eyes(-15, -72, 15, -72, 9);
-        break;
-      }
-      default:
-        ctx.beginPath(); ctx.arc(0, -26, 20, 0, TAU); ctx.fill();
-        eyes(-7, -30, 7, -30);
-    }
-    if (f.frozen > 0) { ctx.fillStyle = 'rgba(185,240,255,0.35)'; ctx.fillRect(-40, -90, 80, 90); }
-    ctx.restore();
-  }
-
-  _eyes(ctx, x1, y1, x2, y2, r = 6) {
-    for (const [x, y] of [[x1, y1], [x2, y2]]) {
-      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
-      ctx.fillStyle = '#10202c'; ctx.beginPath(); ctx.arc(x - r * 0.25, y, r * 0.55, 0, TAU); ctx.fill();
-    }
-  }
-
-  _hpBar(ctx, x, y, w, v, max, color) {
-    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x, y, w, 12);
-    ctx.fillStyle = color; ctx.fillRect(x, y, (w * Math.max(0, v)) / max, 12);
-    ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
-    ctx.fillText(`${v}/${max}`, x + w / 2, y + 10);
-  }
-
-  _drawBoard(ctx, now) {
-    for (const rk of this.rocks) {
-      ctx.fillStyle = '#4b5a6b';
-      ctx.beginPath(); ctx.arc(rk.x, rk.y, rk.r, 0, TAU); ctx.fill();
-      ctx.fillStyle = 'rgba(255,255,255,0.15)';
-      ctx.beginPath(); ctx.arc(rk.x - rk.r * 0.3, rk.y - rk.r * 0.3, rk.r * 0.35, 0, TAU); ctx.fill();
-    }
-    const COL = { n: '#8fd3ff', c: '#ffd84a', r: '#6dff9b', b: '#2b2f38', g: '#ffc93c', d: '#5eead4', k: '#111318' };
-    for (const p of this.pegs) {
-      if (p.gone) continue;
-      ctx.globalAlpha = p.hit && p.type !== 'b' && !(p.type === 'd' && p.hp > 1) ? 0.35 : 1;
-      if (p.type === 't') {
-        ctx.fillStyle = `rgba(255,143,208,${0.3 + Math.sin(now * 5) * 0.15})`;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 9, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#ff8fd0';
-        ctx.beginPath(); ctx.moveTo(p.x, p.y - 13); ctx.quadraticCurveTo(p.x + 10, p.y, p.x, p.y + 9); ctx.quadraticCurveTo(p.x - 10, p.y, p.x, p.y - 13); ctx.fill();
-        continue;
-      }
-      const col = COL[p.type] || COL.n;
-      if (p.type === 'c' || p.type === 'r') {
-        ctx.fillStyle = col + '55';
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 5 + Math.sin(now * 4) * 1.5, 0, TAU); ctx.fill();
-      }
-      ctx.fillStyle = col;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (p.type === 'b' ? 3 : 0), 0, TAU); ctx.fill();
-      if (p.type === 'b') {
-        ctx.strokeStyle = p.bombHits ? '#ff6b3d' : '#ffb347'; ctx.lineWidth = 2;
-        ctx.beginPath(); ctx.moveTo(p.x + 5, p.y - 8); ctx.quadraticCurveTo(p.x + 12, p.y - 16, p.x + 8, p.y - 20); ctx.stroke();
-        if (p.bombHits) { ctx.fillStyle = '#ff6b3d'; ctx.beginPath(); ctx.arc(p.x + 8, p.y - 20, 3 + Math.sin(now * 20) * 1.5, 0, TAU); ctx.fill(); }
-      } else if (p.type === 'g') {
-        ctx.fillStyle = '#8a5a00'; ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.fillText('$', p.x, p.y + 3.5);
-      } else if (p.type === 'd') {
-        ctx.strokeStyle = '#ccfbf1'; ctx.lineWidth = 2.5;
-        ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 3, 0, TAU); ctx.stroke();
-        if (p.hp > 1) { ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 6, 0, TAU); ctx.stroke(); }
-      } else if (p.type === 'k') {
-        ctx.fillStyle = 'rgba(255,255,255,0.15)';
-        ctx.beginPath(); ctx.arc(p.x + 3, p.y - 3, 4, 0, TAU); ctx.fill();
-      } else {
-        ctx.fillStyle = 'rgba(255,255,255,0.55)';
-        ctx.beginPath(); ctx.arc(p.x - 2.5, p.y - 2.5, 2.5, 0, TAU); ctx.fill();
-      }
-    }
-    ctx.globalAlpha = 1;
-
-    ctx.fillStyle = '#d9c08a';
-    ctx.beginPath(); ctx.arc(LX, LY - 6, 16, 0, Math.PI); ctx.fill();
-    if (this.mode === 'aim' && this.current) {
-      const pts = this._preview();
-      ctx.fillStyle = 'rgba(255,255,255,0.75)';
-      pts.forEach(([x, y], i) => { if (i % 3 === 0) { ctx.beginPath(); ctx.arc(x, y, 2.6, 0, TAU); ctx.fill(); } });
-      this._orb(ctx, LX, LY, this.current.id, 8);
-    }
-    if (this.mode === 'shoot') for (const b of this.balls) this._orb(ctx, b.x, b.y, this.shot.O.id, b.r);
-
-    if (this.shot && (this.mode === 'shoot' || this.mode === 'resolve')) {
-      const dmg = this.shotDamage();
-      ctx.font = '800 24px "M PLUS Rounded 1c", system-ui';
-      ctx.textAlign = 'right';
-      ctx.fillStyle = this.shot.crit ? '#ffd84a' : '#ffffff';
-      ctx.fillText(`${this.shot.crit ? '暴擊 ' : ''}${dmg}`, BW - 16, STRIP + 34);
-    }
-  }
-
-  _orb(ctx, x, y, id, r = 8) {
-    const O = ORBS[id];
-    if (!O) return;
-    const g = ctx.createRadialGradient(x - r * 0.35, y - r * 0.35, 1, x, y, r + 1);
-    g.addColorStop(0, '#ffffff'); g.addColorStop(1, O.color);
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
   }
 }

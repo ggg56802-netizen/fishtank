@@ -588,7 +588,7 @@ import { PegRun, MAX_MULT } from './pegrun.js';
     amt.max = String(have);
     if (!amt.value || Number(amt.value) > have) amt.value = String(Math.max(1, Math.min(have, pegCur === 'coins' ? 50 : 3)));
     const a = Math.max(0, Math.floor(Number(amt.value) || 0));
-    $('pegPay').replaceChildren(...[['打完一章', 1.6], ['打完兩章', 2.4], ['征服深淵', 3.5], ['最高', MAX_MULT]].map(([t, m]) =>
+    $('pegPay').replaceChildren(...[['打完一章', 1.8], ['打完兩章', 2.6], ['打完三章', 3.4], ['征服海溝', 4.2], ['最高', MAX_MULT]].map(([t, m]) =>
       h('span', {}, t, h('b', {}, `×${m}`), `約 ${Math.floor(a * m)}`)));
     $('pegStart').disabled = have < 1;
   }

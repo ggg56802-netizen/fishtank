@@ -1,15 +1,15 @@
 // =========================================================
 // 深海彈珠冒險：整趟冒險流程
-// 三個章節，每章一張分岔地圖（戰鬥、精英、事件、商店、寶箱、營地、Boss）
+// 四個章節，每章一張分岔地圖（戰鬥、精英、事件、商店、寶箱、營地、Boss）
 // 獎勵：沙錢、彈珠（新增或升級）、遺物；營地與 Boss 後可以收手
 // =========================================================
 import { ORBS, RELICS, ACTS, EVENTS, NODE } from './pegdata.js';
-import { PegGame, orbStat } from './peg.js';
+import { PegGame, orbStat, relicFx } from './peg.js';
 import { sfx } from './audio.js';
 
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
-const MULT_GAIN = { battle: 0.08, elite: 0.2, boss: 0.4 };
+const MULT_GAIN = { battle: 0.06, elite: 0.15, boss: 0.3 };
 export const MAX_MULT = 5;
 
 function h(tag, attrs = {}, ...kids) {
@@ -36,7 +36,7 @@ export class PegRun {
   constructor(els, hooks) {
     this.els = els;       // { canvas, overlay, info, controls }
     this.hooks = hooks;   // { onFinish(mult, tears), onCashout? }
-    this.run = { hp: 60, maxHp: 60, gold: 30, deck: [{ id: 'stone', lvl: 1 }, { id: 'stone', lvl: 1 }, { id: 'bubble', lvl: 1 }], relics: [], tears: 0, bellUsed: false };
+    this.run = { hp: 80, maxHp: 80, gold: 30, deck: [{ id: 'stone', lvl: 1 }, { id: 'stone', lvl: 1 }, { id: 'bubble', lvl: 1 }], relics: [], tears: 0, bellUsed: false };
     this.act = 0;
     this.mult = 1;
     this.done = false;
@@ -56,6 +56,9 @@ export class PegRun {
   start() {
     this._newAct();
   }
+
+  get fx() { return relicFx(this.run.relics); }
+  stat(o) { return orbStat(o, this.fx); }
 
   // ---------------- 介面工具 ----------------
   overlay(...kids) {
@@ -105,7 +108,7 @@ export class PegRun {
     ];
     if (r.tears) kids.push(this.chip(`人魚之淚 ×${r.tears}`, 'color:#ffb3e1'));
     if (g.mode === 'aim' && g.current) {
-      const cur = orbStat(g.current);
+      const cur = g.currentStat();
       kids.push(this.chip(`這一發：${cur.name} Lv${cur.lvl}（${cur.dmg}/${cur.crit}）`, 'color:#bdefff'));
       const up = g.upcoming(3).map((o) => ORBS[o.id].name).join('、');
       if (up) kids.push(this.chip(`接下來：${up}`, 'opacity:.8'));
@@ -126,9 +129,9 @@ export class PegRun {
     this.overlay(
       h('h3', {}, '背包'),
       h('p', { class: 'sub' }, '彈珠'),
-      h('div', { class: 'bag' }, r.deck.map((o) => { const s = orbStat(o); return h('div', { class: 'bagitem' }, h('i', { style: `background:${s.color}` }), h('b', {}, `${s.name} Lv${s.lvl}`), h('small', {}, `${s.dmg}/${s.crit}・${s.desc}`)); })),
+      h('div', { class: 'bag' }, r.deck.map((o) => { const s = this.stat(o); return h('div', { class: 'bagitem' }, h('i', { style: `background:${s.color}` }), h('b', {}, `${s.name} Lv${s.lvl}`), h('small', {}, `${s.dmg}/${s.crit}・${s.desc}`)); })),
       h('p', { class: 'sub' }, '遺物'),
-      r.relics.length ? h('div', { class: 'bag' }, r.relics.map((id) => h('div', { class: 'bagitem' }, h('b', {}, RELICS[id].name), h('small', {}, RELICS[id].desc)))) : h('p', { style: 'opacity:.6;margin:0' }, '還沒有遺物'),
+      r.relics.length ? h('div', { class: 'bag' }, r.relics.map((id) => h('div', { class: 'bagitem' }, h('b', {}, `${RELICS[id].name}${RELICS[id].boss ? '（Boss）' : ''}`), h('small', {}, RELICS[id].desc)))) : h('p', { style: 'opacity:.6;margin:0' }, '還沒有遺物'),
       h('button', { type: 'button', class: 'primary', onclick: close }, '關閉'),
     );
   }
@@ -282,15 +285,19 @@ export class PegRun {
   afterBattle(res) {
     if (this.done) return;
     this.mult = Math.min(MAX_MULT, this.mult + MULT_GAIN[res.kind]);
-    const gold = res.kind === 'boss' ? 60 : res.kind === 'elite' ? 30 + Math.floor(Math.random() * 11) : 12 + Math.floor(Math.random() * 7);
-    const g = Math.round(gold * this.game.mulProp('goldMul'));
+    const fx = this.fx;
+    const gold = fx.noBattleGold ? 0 : res.kind === 'boss' ? 60 : res.kind === 'elite' ? 30 + Math.floor(Math.random() * 11) : 12 + Math.floor(Math.random() * 7);
+    const g = Math.round(gold * fx.goldMul);
     this.run.gold += g;
     const steps = [];
     steps.push(() => this.orbReward(`勝利！得到 ${g} 沙錢${res.gold ? `（台上另外撿到 ${res.gold}）` : ''}`, next));
-    if (res.kind === 'elite') steps.push(() => this.relicReward('精英掉落了遺物', 1, next));
+    if (res.kind === 'elite') {
+      steps.push(() => this.relicReward('精英掉落了遺物', 1, next));
+      for (let i = 0; i < (fx.eliteRelicPlus || 0); i++) steps.push(() => this.relicReward('精英獵人：再選一個遺物', 1, next));
+    }
     if (res.kind === 'boss') {
       this.run.hp = Math.min(this.run.maxHp, this.run.hp + Math.floor(this.run.maxHp * 0.5));
-      steps.push(() => this.relicReward('Boss 掉落了稀有遺物', 2, next));
+      steps.push(() => this.relicReward('Boss 掉落了強大的 Boss 遺物（有代價）', 3, next, true));
     }
     const next = () => {
       const s = steps.shift();
@@ -315,66 +322,91 @@ export class PegRun {
     const have = this.run.deck.filter((o) => o.id === id && o.lvl < 3).sort((a, b) => a.lvl - b.lvl)[0];
     const O = ORBS[id];
     const lvl = have ? have.lvl + 1 : 1;
-    const s = orbStat({ id, lvl });
-    const tag = have ? `升級 Lv${have.lvl} → Lv${lvl}` : `新彈珠・${['', '普通', '稀有', '傳說'][O.rarity]}`;
-    return h('button', { type: 'button', class: `card r${O.rarity}`, onclick: () => { if (have) have.lvl++; else this.run.deck.push({ id, lvl: 1 }); sfx.buy(); onDone(); } },
+    const startLvl = Math.min(3, Math.max(1, this.fx.orbStartLvl || 1));
+    const s = this.stat({ id, lvl: have ? lvl : startLvl });
+    const tag = have ? `升級 Lv${have.lvl} → Lv${lvl}` : `新彈珠・${['', '普通', '稀有', '傳說'][O.rarity]}${startLvl > 1 ? `・Lv${startLvl}` : ''}`;
+    return h('button', { type: 'button', class: `card r${O.rarity}`, onclick: () => { if (have) have.lvl++; else this.run.deck.push({ id, lvl: startLvl }); sfx.buy(); onDone(); } },
       h('em', {}, tag), h('b', {}, h('i', { class: 'dot', style: `background:${O.color}` }), O.name), h('small', {}, `${s.dmg}/${s.crit}・${O.desc}`));
   }
 
   orbReward(title, onDone) {
     const ids = [];
-    while (ids.length < 3) { const id = weightedOrb(1, ids); if (!ids.includes(id)) ids.push(id); }
-    if (Math.random() < 0.35 && !ids.includes('stone')) ids[2] = 'stone';
+    const n = 3 + (this.fx.extraCard || 0);
+    while (ids.length < n) { const id = weightedOrb(1, ids); if (!ids.includes(id)) ids.push(id); }
+    if (Math.random() < 0.35 && !ids.includes('stone')) ids[n - 1] = 'stone';
+    const skip = 8 + (this.fx.skipGold || 0);
     this.overlay(
       h('h3', {}, title),
       h('p', { class: 'sub' }, '選一顆彈珠：已經有的會直接升級'),
       h('div', { class: 'cards' }, ids.map((id) => this.orbCard(id, onDone))),
-      h('button', { type: 'button', onclick: () => { this.run.gold += 8; onDone(); } }, '跳過（+8 沙錢）'),
+      h('button', { type: 'button', onclick: () => { this.run.gold += skip; onDone(); } }, `跳過（+${skip} 沙錢）`),
     );
   }
 
-  relicChoices(n, minRarity) {
-    const pool = shuffle(Object.keys(RELICS).filter((id) => !this.run.relics.includes(id) && RELICS[id].rarity >= minRarity));
-    if (pool.length < n) pool.push(...shuffle(Object.keys(RELICS).filter((id) => !this.run.relics.includes(id) && !pool.includes(id))));
-    return pool.slice(0, n);
+  relicChoices(n, minRarity, boss = false) {
+    const own = (id) => this.run.relics.includes(id);
+    const ok = (id) => !own(id) && !!RELICS[id].boss === boss;
+    // 稀有度加權：普通 60、稀有 30、傳說 10
+    const w = { 1: 60, 2: 30, 3: 10 };
+    let ids = Object.keys(RELICS).filter((id) => ok(id) && RELICS[id].rarity >= minRarity);
+    if (!ids.length) ids = Object.keys(RELICS).filter(ok);
+    const out = [];
+    while (out.length < n && ids.length) {
+      const total = ids.reduce((t, id) => t + (boss ? 1 : w[RELICS[id].rarity]), 0);
+      let x = Math.random() * total, pickId = ids[0];
+      for (const id of ids) { x -= boss ? 1 : w[RELICS[id].rarity]; if (x <= 0) { pickId = id; break; } }
+      out.push(pickId);
+      ids = ids.filter((id) => id !== pickId);
+    }
+    return out;
   }
 
   addRelic(id) {
     if (!RELICS[id] || this.run.relics.includes(id)) return;
     this.run.relics.push(id);
-    RELICS[id].pickup?.(this.run);
+    const R = RELICS[id], r = this.run;
+    if (R.maxHp) { r.maxHp = Math.max(10, r.maxHp + R.maxHp); if (R.maxHp > 0 && !R.heal) r.hp += R.maxHp; }
+    if (R.heal) r.hp += R.heal;
+    r.hp = Math.max(1, Math.min(r.maxHp, r.hp));
+    if (R.startGold) r.gold += R.startGold;
   }
 
   relicCard(id, onClick) {
     const R = RELICS[id];
     return h('button', { type: 'button', class: `card r${R.rarity}`, onclick: onClick },
-      h('em', {}, `遺物・${['', '普通', '稀有', '傳說'][R.rarity]}`), h('b', {}, R.name), h('small', {}, R.desc));
+      h('em', {}, R.boss ? 'Boss 遺物' : `遺物・${['', '普通', '稀有', '傳說'][R.rarity]}`), h('b', {}, R.name), h('small', {}, R.desc));
   }
 
-  relicReward(title, minRarity, onDone) {
-    const ids = this.relicChoices(minRarity >= 2 ? 3 : 2, minRarity);
+  relicReward(title, minRarity, onDone, boss = false, extra = 0) {
+    const ids = this.relicChoices((boss || minRarity >= 2 ? 3 : 2) + extra, boss ? 1 : minRarity, boss);
     if (!ids.length) return onDone();
     this.overlay(
       h('h3', {}, title),
       h('p', { class: 'sub' }, '選一個遺物'),
       h('div', { class: 'cards' }, ids.map((id) => this.relicCard(id, () => { this.addRelic(id); sfx.chime(); onDone(); }))),
+      boss ? h('button', { type: 'button', onclick: onDone }, '都不要') : null,
     );
   }
 
   // ---------------- 節點 ----------------
   treasure() {
-    this.relicReward('寶箱！', 1, () => this.showMap());
+    this.relicReward('寶箱！', 1, () => this.showMap(), false, this.fx.treasurePlus || 0);
   }
 
   rest() {
-    const heal = Math.floor(this.run.maxHp * 0.3) + this.game.sumProp('restBonus');
+    const fx = this.fx;
+    const heal = Math.floor(this.run.maxHp * 0.3) + (fx.restBonus || 0);
+    const both = !!fx.restBoth && !fx.noRest;
     const upgradable = this.run.deck.some((o) => o.lvl < 3);
+    const doHeal = () => { this.run.hp = Math.min(this.run.maxHp, this.run.hp + heal); sfx.chime(); };
+    const upgrade = (after) => this.pickOrb('選一顆彈珠升級', (o) => o.lvl < 3, (o) => { o.lvl++; sfx.buy(); after(); }, () => this.rest());
     this.overlay(
       h('h3', {}, '珊瑚礁營地'),
-      h('p', {}, `HP ${this.run.hp}/${this.run.maxHp}。選一件事做：`),
+      h('p', {}, `HP ${this.run.hp}/${this.run.maxHp}。${both ? '營火鍋讓你可以兩件事都做！' : '選一件事做：'}`),
       h('div', { class: 'cards' },
-        h('button', { type: 'button', class: 'card', onclick: () => { this.run.hp = Math.min(this.run.maxHp, this.run.hp + heal); sfx.chime(); this.showMap(); } }, h('em', {}, '休息'), h('b', {}, `回復 ${heal} HP`), h('small', {}, '在溫暖的海流裡睡一覺')),
-        upgradable ? h('button', { type: 'button', class: 'card', onclick: () => this.pickOrb('選一顆彈珠升級', (o) => o.lvl < 3, (o) => { o.lvl++; sfx.buy(); this.showMap(); }, () => this.rest()) }, h('em', {}, '打磨'), h('b', {}, '升級一顆彈珠'), h('small', {}, '傷害與效果變強')) : null,
+        fx.noRest ? h('button', { type: 'button', class: 'card', disabled: true }, h('em', {}, '休息'), h('b', {}, '血月之下無法入睡'), h('small', {}, '不能回血')) :
+          h('button', { type: 'button', class: 'card', onclick: () => { doHeal(); if (both && upgradable) upgrade(() => this.showMap()); else this.showMap(); } }, h('em', {}, both ? '休息＋打磨' : '休息'), h('b', {}, `回復 ${heal} HP`), h('small', {}, both ? '然後再升級一顆彈珠' : '在溫暖的海流裡睡一覺')),
+        upgradable ? h('button', { type: 'button', class: 'card', onclick: () => upgrade(() => { if (both) doHeal(); this.showMap(); }) }, h('em', {}, '打磨'), h('b', {}, '升級一顆彈珠'), h('small', {}, both ? '然後再回血' : '傷害與效果變強')) : null,
       ),
       h('button', { type: 'button', onclick: () => this.finish(this.mult, '在營地收手') }, `收手，帶走押注 ×${this.mult.toFixed(2)}`),
     );
@@ -384,7 +416,7 @@ export class PegRun {
     this.overlay(
       h('h3', {}, title),
       h('div', { class: 'cards' }, this.run.deck.filter(filter).map((o) => {
-        const s = orbStat(o);
+        const s = this.stat(o);
         return h('button', { type: 'button', class: 'card', onclick: () => onPick(o) }, h('em', {}, `Lv${s.lvl}`), h('b', {}, h('i', { class: 'dot', style: `background:${s.color}` }), s.name), h('small', {}, `${s.dmg}/${s.crit}・${s.desc}`));
       })),
       h('button', { type: 'button', onclick: onBack }, '返回'),
@@ -392,14 +424,17 @@ export class PegRun {
   }
 
   shop() {
-    const disc = 1 - this.game.sumProp('shopDiscount');
+    const fx = this.fx;
+    const disc = Math.max(0.1, 1 - (fx.shopDisc || 0)) * fx.shopMul;
     const price = (p) => Math.max(1, Math.round(p * disc));
+    const removeCost = Math.max(1, Math.round(price(50) * (1 - (fx.removeDisc || 0))));
+    const upCost = Math.max(1, Math.round(price(55) * (1 - (fx.upgradeDisc || 0))));
     if (!this.stock || this.stockAt !== this.pos.join()) {
       const orbIds = [];
       while (orbIds.length < 3) { const id = weightedOrb(1, orbIds); if (!orbIds.includes(id)) orbIds.push(id); }
       this.stock = {
         orbs: orbIds.map((id) => ({ id, price: [0, 28, 48, 75][ORBS[id].rarity], sold: false })),
-        relics: this.relicChoices(2, 1).map((id) => ({ id, price: [0, 75, 105, 145][RELICS[id].rarity], sold: false })),
+        relics: this.relicChoices(3, 1).map((id) => ({ id, price: [0, 75, 105, 145][RELICS[id].rarity], sold: false })),
         removed: false, upgraded: false, healed: false,
       };
       this.stockAt = this.pos.join();
@@ -409,11 +444,11 @@ export class PegRun {
     const row = (title, sub, btn) => h('div', { class: 'shoprow' }, h('div', {}, h('b', {}, title), h('small', {}, sub)), btn);
     this.overlay(
       h('h3', {}, '寄居蟹雜貨店'),
-      h('p', { class: 'sub' }, `你有 ${r.gold} 沙錢${disc < 1 ? '（航圖折扣中）' : ''}`),
-      ...S.orbs.map((o) => row(`${ORBS[o.id].name}`, `${ORBS[o.id].desc}（${ORBS[o.id].dmg[0]}/${ORBS[o.id].crit[0]}）`, o.sold ? h('span', { class: 'sold' }, '已售出') : buyBtn('買', price(o.price), true, () => { o.sold = true; r.deck.push({ id: o.id, lvl: 1 }); this.shop(); }))),
+      h('p', { class: 'sub' }, `你有 ${r.gold} 沙錢${disc < 1 ? '（折扣中）' : disc > 1 ? '（漲價中）' : ''}`),
+      ...S.orbs.map((o) => row(`${ORBS[o.id].name}`, `${ORBS[o.id].desc}（${this.stat({ id: o.id, lvl: 1 }).dmg}/${this.stat({ id: o.id, lvl: 1 }).crit}）`, o.sold ? h('span', { class: 'sold' }, '已售出') : buyBtn('買', price(o.price), true, () => { o.sold = true; r.deck.push({ id: o.id, lvl: Math.min(3, Math.max(1, fx.orbStartLvl || 1)) }); this.shop(); }))),
       ...S.relics.map((o) => row(`遺物：${RELICS[o.id].name}`, RELICS[o.id].desc, o.sold ? h('span', { class: 'sold' }, '已售出') : buyBtn('買', price(o.price), true, () => { o.sold = true; this.addRelic(o.id); this.shop(); }))),
-      row('移除一顆彈珠', '讓牌組更精簡', S.removed ? h('span', { class: 'sold' }, '已使用') : buyBtn('移除', price(50), r.deck.length > 1, () => { S.removed = true; this.pickOrb('選一顆彈珠移除', () => true, (o) => { r.deck.splice(r.deck.indexOf(o), 1); this.shop(); }, () => { r.gold += price(50); S.removed = false; this.shop(); }); })),
-      row('升級一顆彈珠', '傷害與效果變強', S.upgraded ? h('span', { class: 'sold' }, '已使用') : buyBtn('升級', price(55), r.deck.some((o) => o.lvl < 3), () => { S.upgraded = true; this.pickOrb('選一顆彈珠升級', (o) => o.lvl < 3, (o) => { o.lvl++; this.shop(); }, () => { r.gold += price(55); S.upgraded = false; this.shop(); }); })),
+      row('移除一顆彈珠', '讓牌組更精簡', S.removed ? h('span', { class: 'sold' }, '已使用') : buyBtn('移除', removeCost, r.deck.length > 1, () => { S.removed = true; this.pickOrb('選一顆彈珠移除', () => true, (o) => { r.deck.splice(r.deck.indexOf(o), 1); this.shop(); }, () => { r.gold += removeCost; S.removed = false; this.shop(); }); })),
+      row('升級一顆彈珠', '傷害與效果變強', S.upgraded ? h('span', { class: 'sold' }, '已使用') : buyBtn('升級', upCost, r.deck.some((o) => o.lvl < 3), () => { S.upgraded = true; this.pickOrb('選一顆彈珠升級', (o) => o.lvl < 3, (o) => { o.lvl++; this.shop(); }, () => { r.gold += upCost; S.upgraded = false; this.shop(); }); })),
       row('海草沙拉', '回復 20 HP', S.healed ? h('span', { class: 'sold' }, '已售出') : buyBtn('買', price(30), r.hp < r.maxHp, () => { S.healed = true; r.hp = Math.min(r.maxHp, r.hp + 20); this.shop(); })),
       h('button', { type: 'button', onclick: () => this.showMap() }, '離開商店'),
     );
@@ -421,8 +456,10 @@ export class PegRun {
 
   eventCtx() {
     const r = this.run;
+    const lucky = !!this.fx.lucky;
     return {
       run: r,
+      bad: (p) => Math.random() < (lucky ? p / 2 : p),
       hurt: (n) => { r.hp = Math.max(1, r.hp - n); },
       heal: (n) => { r.hp = Math.min(r.maxHp, r.hp + n); },
       addRelic: (id) => this.addRelic(id),
@@ -430,7 +467,7 @@ export class PegRun {
       upgradeRandom: () => { const c = shuffle(r.deck.filter((o) => o.lvl < 3))[0]; if (!c) return null; c.lvl++; return ORBS[c.id].name; },
       removeRandom: () => { if (r.deck.length <= 1) return null; const o = pick(r.deck); r.deck.splice(r.deck.indexOf(o), 1); return ORBS[o.id].name; },
       duplicateRandom: () => { const o = pick(r.deck); r.deck.push({ ...o }); return ORBS[o.id].name; },
-      giveOrb: (min = 1) => { const id = weightedOrb(min); r.deck.push({ id, lvl: 1 }); return ORBS[id].name; },
+      giveOrb: (min = 1) => { const id = weightedOrb(min); r.deck.push({ id, lvl: Math.min(3, Math.max(1, this.fx.orbStartLvl || 1)) }); return ORBS[id].name; },
     };
   }
 
