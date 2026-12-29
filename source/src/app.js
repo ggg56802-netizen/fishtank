@@ -40,6 +40,38 @@ import { PegRun, MAX_MULT } from './pegrun.js';
   const joinCode = $('joinCode');
   nick.value = profile.name;
   $('verText').textContent = `版本 ${VERSION}`;
+  document.querySelectorAll('.pegver').forEach((e) => { e.textContent = `v${VERSION}`; });
+
+  // ---------------- 自動檢查新版本 ----------------
+  // 手機瀏覽器常常沿用舊的快取；定期向伺服器要一份最新的網頁比對版本號
+  const updBar = document.createElement('button');
+  updBar.type = 'button';
+  updBar.className = 'hidden';
+  updBar.style.cssText = 'position:fixed;left:50%;top:max(8px,env(safe-area-inset-top));transform:translateX(-50%);z-index:100;padding:10px 18px;border-radius:999px;background:#facc15;color:#06243a;font-weight:800;font-size:15px;box-shadow:0 6px 20px rgba(0,0,0,.4)';
+  document.body.append(updBar);
+  const reloadTo = (v) => {
+    const q = new URLSearchParams(location.search);
+    q.set('v', v);
+    location.replace(`${location.pathname}?${q}`);
+  };
+  updBar.addEventListener('click', () => reloadTo(updBar.dataset.v));
+  async function checkUpdate() {
+    try {
+      const res = await fetch(`${location.pathname}?check=${Date.now()}`, { cache: 'no-store' });
+      const m = (await res.text()).match(/const VERSION = '([^']+)'/);
+      if (!m || m[1] === VERSION) return;
+      updBar.dataset.v = m[1];
+      // 沒在玩彈珠冒險時直接重新載入；玩到一半就只顯示按鈕
+      let tried = '';
+      try { tried = sessionStorage.getItem('aq_upd') || ''; sessionStorage.setItem('aq_upd', m[1]); } catch { /* 無痕模式 */ }
+      if (tried !== m[1] && $('pegModal')?.classList.contains('hidden') !== false) return reloadTo(m[1]);
+      updBar.textContent = '有新版本，點這裡更新';
+      updBar.classList.remove('hidden');
+    } catch { /* 離線時略過 */ }
+  }
+  checkUpdate();
+  setInterval(checkUpdate, 3 * 60 * 1000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(); });
   const params = new URLSearchParams(location.search);
   const urlCode = cleanCode(params.get('room'));
   if (urlCode.length === 6) joinCode.value = urlCode;
