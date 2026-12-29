@@ -584,12 +584,17 @@ function buy(state, a, events) {
 export function catchUp(state, elapsedSec, events = []) {
   const e = clamp(elapsedSec, 0, 8 * 3600);
   if (e < 30) return events;
-  // 離線期間不會自動產出資源：每隻生物頭上留一份等玩家回來採集
+  // 離線收益（恢復原本的計算，上限 500 金幣），另外每隻生物頭上留一份等玩家回來採集
+  let earned = 0;
   for (const f of state.fish) {
     f.full = Math.max(8, f.full - e * 0.02);
     f.mood = clamp(f.mood + (45 - f.mood) * Math.min(1, e / 3600), 0, 100);
-    for (let i = 0; i < 12 && !f.ready; i++) f.ready = rollHarvest(state, f, SPECIES[f.sp]);
+    const S = SPECIES[f.sp];
+    earned += Math.floor(e / (S.interval * 6)) * Math.max(1, Math.round(S.coin * 0.3));
+    for (let i = 0; i < 12 && !f.ready; i++) f.ready = rollHarvest(state, f, S);
   }
+  earned = Math.min(earned, 500);
+  state.coins += earned;
   const newSpots = Math.min(Math.floor(e / 150), 18);
   for (let i = 0; i < newSpots && state.algae.length < MAX_ALGAE; i++) {
     const al = newAlgae();
@@ -604,7 +609,7 @@ export function catchUp(state, elapsedSec, events = []) {
   const mins = Math.round(e / 60);
   events.push({
     type: 'toast',
-    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，玻璃長了些水藻，生物頭上有東西等你採集`,
+    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，魚兒在這段期間產出 ${earned} 金幣，玻璃長了些水藻，生物頭上也有東西等你採集`,
     tone: 'info',
   });
   return events;
