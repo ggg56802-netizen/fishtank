@@ -193,6 +193,9 @@ create policy &quot;rooms_update&quot; on public.rooms
 #renameForm button{flex:none;min-height:42px;padding:6px 14px}
 .obs-harvest{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:8px 10px;border-radius:14px;background:rgba(255,255,255,.07);font-size:13px;font-weight:700}
 .obs-harvest button{min-height:38px;padding:4px 14px;font-size:14px;flex:none}
+.obs-acc{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;font-size:13px}
+.obs-acc button{min-height:34px;padding:2px 10px;font-size:13px;border-radius:999px}
+.obs-acc .lbl2{width:100%;font-weight:700;opacity:.8}
 .obs-tip{margin:8px 0 0;font-size:11px;opacity:.55}
 .items .grp{background:none;padding:6px 2px 0;font-size:13px;font-weight:800;opacity:.7}
 #toasts{position:absolute;left:0;right:0;top:12px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;z-index:5;padding:0 12px}
@@ -221,6 +224,7 @@ create policy &quot;rooms_update&quot; on public.rooms
     <span class="money" style="color:var(--pearl)">◆ <span id="pearls">0</span><small>珍珠</small></span>
     <span class="money" style="color:#ffc9a8">◗ <span id="shells">0</span><small>貝殼</small></span>
     <span class="money" style="color:#8ff3ff">◇ <span id="gems">0</span><small>海晶石</small></span>
+    <span class="money" style="color:#ffb3e1" title="只能從彈珠冒險取得">♥ <span id="tears">0</span><small>人魚之淚</small></span>
     <span class="chip hidden" id="blessChip" style="color:#fde047"></span>
     <span style="font-size:14px;font-weight:700;opacity:.75" id="fishInfo"></span>
     <div class="meters">
@@ -243,6 +247,7 @@ create policy &quot;rooms_update&quot; on public.rooms
         <button type="button" id="obsHarvestBtn" class="primary">採集</button>
       </div>
       <div class="obs-bars" id="obsBars"></div>
+      <div class="obs-acc" id="obsAcc"></div>
       <form id="renameForm">
         <input id="renameInput" maxlength="8" placeholder="幫牠取個新名字" aria-label="新名字" autocomplete="off">
         <button type="submit" class="primary">取名</button>
@@ -256,6 +261,8 @@ create policy &quot;rooms_update&quot; on public.rooms
     <div class="right">
       <button id="nightBtn" title="白天／夜晚（雙方同步）">開夜燈</button>
       <button id="muteBtn">音效：開</button>
+      <button id="pegBtn" style="background:#7c4dff;color:#fff">彈珠冒險</button>
+      <button id="accBtn" style="background:#ff8fd0;color:#3a0b2a">飾品店</button>
       <button id="shopBtn" class="primary" style="padding:8px 22px">商店</button>
     </div>
   </footer>
@@ -297,6 +304,63 @@ create policy &quot;rooms_update&quot; on public.rooms
   </div>
 </div>
 
+<style>
+#pegModal .panel{max-width:620px;height:94vh;max-height:94vh}
+.pegbody{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 16px 16px;gap:10px}
+.peginfo{display:flex;flex-wrap:wrap;gap:6px;font-size:13px}
+#pegStage{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden}
+#pegCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+.pegsetup{overflow-y:auto;display:grid;gap:12px;font-size:15px}
+.pegsetup h3{margin:4px 0 0;font-size:17px}
+.curs{display:flex;flex-wrap:wrap;gap:6px}
+.curs button[aria-checked=true]{background:#fff;color:var(--abyss)}
+.payrow{display:flex;gap:6px;flex-wrap:wrap}
+.payrow span{flex:1;min-width:70px;text-align:center;background:rgba(255,255,255,.08);border-radius:12px;padding:6px;font-size:13px}
+.payrow b{display:block;font-size:18px;color:#fde047}
+.overlay{position:absolute;inset:0;background:rgba(3,20,35,.86);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;text-align:center;z-index:2;overflow-y:auto}
+.overlay h3{margin:0;font-size:24px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;width:100%;max-width:520px}
+.cards button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;padding:12px;border-radius:16px;background:rgba(255,255,255,.1);min-height:96px}
+.cards button small{font-size:12px;opacity:.75;font-weight:400}
+.cards button em{font-style:normal;font-size:11px;color:#9ee9ff}
+</style>
+<div id="pegModal" class="modal hidden" role="dialog" aria-label="深海彈珠冒險">
+  <div class="panel">
+    <div class="mhead">
+      <h2>深海彈珠冒險</h2>
+      <button id="pegClose" aria-label="關閉" style="width:44px;padding:0;font-size:22px">×</button>
+    </div>
+    <div class="pegbody">
+      <section id="pegSetup" class="pegsetup">
+        <p style="margin:0;opacity:.85">瞄準後放開發射彈珠，每碰到一顆釘子就累積傷害，彈珠掉出底部時一次打向最前面的敵人。打贏一場就能選新彈珠、遺物或回血。連打 4 場（最後一場是 Boss）！</p>
+        <ul style="margin:0;padding-left:18px;font-size:14px;opacity:.85;display:grid;gap:3px">
+          <li><b style="color:#8fd3ff">藍釘</b>一般傷害　<b style="color:#ffd84a">金釘</b>暴擊：這一發改用暴擊傷害</li>
+          <li><b style="color:#6dff9b">綠釘</b>刷新：打完後整個彈珠台恢復　<b>黑釘</b>炸彈：碰兩次會爆炸 +20 傷害</li>
+          <li>被碰過的釘子在這一發結束後會消失</li>
+        </ul>
+        <h3>押注</h3>
+        <div class="curs" id="pegCurs" role="radiogroup" aria-label="押注資源"></div>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="pegAmount" type="number" min="1" step="1" inputmode="numeric" aria-label="押注數量" style="max-width:160px">
+          <span id="pegHave" style="font-size:14px;opacity:.75"></span>
+        </div>
+        <h3>收手可以拿回（押注 ×）</h3>
+        <div class="payrow" id="pegPay"></div>
+        <p style="margin:0;font-size:13px;opacity:.7">每打贏一場都可以選擇收手帶走獎勵，或繼續挑戰更高倍數；中途落敗會輸掉押注。押注與獎勵都是兩人共用的資源。</p>
+        <button id="pegStart" class="primary" style="min-height:52px;font-size:18px">押注並開始</button>
+        <p id="pegMsg" class="msg hidden"></p>
+      </section>
+      <section id="pegPlay" class="hidden" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px">
+        <div class="peginfo" id="pegInfo"></div>
+        <div id="pegStage">
+          <canvas id="pegCanvas" aria-label="彈珠台：拖曳瞄準，放開發射"></canvas>
+          <div id="pegOverlay" class="overlay hidden"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+
 <div id="invite" class="modal hidden" role="dialog" aria-label="邀請朋友">
   <div class="panel invite">
     <h2>邀請朋友一起養魚</h2>
@@ -317,7 +381,7 @@ create policy &quot;rooms_update&quot; on public.rooms
 // ===== constants.js =====
 const __m_constants = (() => {
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-const VERSION = '2026.12.29-6';
+const VERSION = '2026.12.29-7';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
@@ -370,6 +434,19 @@ const DECOR = {
 
 // 資源
 const CURRENCY = { coins: '金幣', pearls: '珍珠', shells: '貝殼', gems: '海晶石' };
+// 人魚之淚：只能從彈珠冒險取得，用來買飾品
+const TEARS = '人魚之淚';
+// 飾品：slot 決定戴的位置（hat 頭頂、face 臉上、neck 脖子）
+const ACCESSORIES = {
+  bow:      { name: '蝴蝶結',   cost: 1, slot: 'hat',  color: '#ff6fa8' },
+  flower:   { name: '花朵髮飾', cost: 1, slot: 'hat',  color: '#ffd1e8' },
+  glasses:  { name: '墨鏡',     cost: 2, slot: 'face', color: '#1b1b24' },
+  necklace: { name: '珍珠項鍊', cost: 2, slot: 'neck', color: '#fff6fb' },
+  scarf:    { name: '針織圍巾', cost: 2, slot: 'neck', color: '#e53935' },
+  crown:    { name: '小皇冠',   cost: 3, slot: 'hat',  color: '#ffd54a' },
+  pirate:   { name: '海盜帽',   cost: 3, slot: 'hat',  color: '#26232b' },
+  halo:     { name: '天使光環', cost: 4, slot: 'hat',  color: '#fff3a6' },
+};
 const TRADE = { shells: 10, coins: 40 };          // 貝殼換金幣
 const BLESS = { gems: 3, seconds: 600 };         // 變異祝福：10 分鐘內變異機率加倍
 
@@ -402,7 +479,7 @@ const PLAYER_COLORS = [
 
 const FISH_NAMES = ['波波', '泡泡', '小橘', '咕嚕', '點點', '米粒', '布丁', '豆花', '阿鰭', '珍珠', '湯圓', '麻糬', '雲朵', '星星', '可可', '小藍'];
 
-return { VERSION, WORLD, MAX_FISH, MAX_ALGAE, MAX_DROPS, MAX_FOOD, MAX_DECOR, SPECIES, STAGE_NAMES, STAGE_SCALE, DECOR, CURRENCY, TRADE, BLESS, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, FISH_NAMES };
+return { VERSION, WORLD, MAX_FISH, MAX_ALGAE, MAX_DROPS, MAX_FOOD, MAX_DECOR, SPECIES, STAGE_NAMES, STAGE_SCALE, DECOR, CURRENCY, TEARS, ACCESSORIES, TRADE, BLESS, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, FISH_NAMES };
 })();
 
 // ===== audio.js =====
@@ -544,7 +621,7 @@ const __m_simulation = (() => {
 // 只有「主機（leader）」會執行 step() 與 applyAction()，
 // 其他玩家收到廣播的狀態快照後只做 kinematic() 外插，避免雙方算出不同結果。
 // =========================================================
-const { WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS, MAX_FISH, MAX_ALGAE, MAX_DROPS, MAX_FOOD, MAX_DECOR, FISH_NAMES } = __m_constants;
+const { WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS, ACCESSORIES, MAX_FISH, MAX_ALGAE, MAX_DROPS, MAX_FOOD, MAX_DECOR, FISH_NAMES } = __m_constants;
 
 const { W, H, SURFACE, SAND } = WORLD;
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
@@ -588,6 +665,9 @@ function createInitialState() {
     shells: 0,
     gems: 0,
     blessUntil: 0,
+    bets: {},
+    tears: 0,
+    accessories: {},
     decor: [
       { id: uid(), type: 'kelp', x: 170, s: 1 },
       { id: uid(), type: 'rock', x: 930, s: 1.1 },
@@ -621,6 +701,9 @@ function normalizeState(s) {
   out.stats = { ...base.stats, ...(s.stats || {}) };
   out.feedLog = out.feedLog || {};
   out.scrubLog = out.scrubLog || {};
+  if (!out.bets || typeof out.bets !== 'object') out.bets = {};
+  if (!out.accessories || typeof out.accessories !== 'object') out.accessories = {};
+  out.tears = Number(out.tears) || 0;
   return out;
 }
 
@@ -1041,6 +1124,55 @@ function applyAction(state, a, events = []) {
     case 'light':
       if (state.ownedLights.includes(a.id)) state.light = a.id;
       break;
+    case 'wager': {
+      // 深海彈珠冒險：押注（從共享資源扣除）
+      const amount = Math.floor(Number(a.amount));
+      const cur = a.cur;
+      if (!CURRENCY[cur] || !(amount >= 1) || typeof a.betId !== 'string' || state.bets[a.betId]) break;
+      if (Object.keys(state.bets).length >= 20) break;
+      if (state[cur] < amount) {
+        events.push({ type: 'toast', text: `${CURRENCY[cur]}不夠，無法押注`, to: a.pid });
+        break;
+      }
+      state[cur] -= amount;
+      state.bets[a.betId] = { pid: a.pid, cur, amount, t: state.t };
+      events.push({ type: 'toast', text: `${a.name || '玩家'} 押了 ${amount} ${CURRENCY[cur]}，挑戰深海彈珠冒險！`, tone: 'info' });
+      break;
+    }
+    case 'payout': {
+      const bet = state.bets[a.betId];
+      if (!bet || bet.pid !== a.pid) break;
+      const mult = [0, 1.2, 1.6, 2.2, 3].includes(a.mult) ? a.mult : 0;
+      delete state.bets[a.betId];
+      const win = Math.floor(bet.amount * mult);
+      state[bet.cur] += win;
+      const tears = Math.max(0, Math.min(6, Math.floor(Number(a.tears) || 0)));
+      state.tears += tears;
+      events.push({
+        type: 'toast',
+        text: (win > 0
+          ? `${a.name || '玩家'} 從彈珠冒險帶回 ${win} ${CURRENCY[bet.cur]}（×${mult}）`
+          : `${a.name || '玩家'} 在彈珠冒險中落敗，輸掉了 ${bet.amount} ${CURRENCY[bet.cur]}`) + (tears ? `，還撿到 ${tears} 顆人魚之淚` : ''),
+        tone: win > bet.amount ? 'rare' : 'info',
+      });
+      break;
+    }
+    case 'equip': {
+      const f = state.fish.find((x) => x.id === a.id);
+      if (!f || !ACCESSORIES[a.acc] || !(state.accessories[a.acc] > 0)) break;
+      if (f.acc) state.accessories[f.acc] = (state.accessories[f.acc] || 0) + 1;
+      state.accessories[a.acc] -= 1;
+      f.acc = a.acc;
+      events.push({ type: 'toast', text: `${a.name || '玩家'} 幫 ${f.name} 戴上了${ACCESSORIES[a.acc].name}`, tone: 'good' });
+      break;
+    }
+    case 'unequip': {
+      const f = state.fish.find((x) => x.id === a.id);
+      if (!f || !f.acc) break;
+      state.accessories[f.acc] = (state.accessories[f.acc] || 0) + 1;
+      f.acc = null;
+      break;
+    }
     case 'harvest': {
       const f = state.fish.find((x) => x.id === a.id);
       if (!f || !f.ready) break;
@@ -1096,6 +1228,13 @@ function buy(state, a, events) {
     state.coins -= PREMIUM_PACK.cost;
     state.premium += PREMIUM_PACK.amount;
     events.push({ type: 'toast', text: `${who} 補了高級飼料`, tone: 'good' });
+  } else if (a.kind === 'acc') {
+    const A = ACCESSORIES[a.id];
+    if (!A) return;
+    if (state.tears < A.cost) return fail('人魚之淚不夠喔');
+    state.tears -= A.cost;
+    state.accessories[a.id] = (state.accessories[a.id] || 0) + 1;
+    events.push({ type: 'toast', text: `${who} 在人魚飾品店買了${A.name}`, tone: 'rare' });
   } else if (a.kind === 'trade') {
     // 貝殼換金幣
     if (state.shells < TRADE.shells) return fail('貝殼不夠喔');
@@ -1197,7 +1336,7 @@ const __m_renderer = (() => {
 // Canvas 2D 繪圖引擎：水、光線、沙地、裝飾、魚、飼料、金幣、水藻、
 // 游標、表情與特效。所有座標都是邏輯世界座標（1200×700）。
 // =========================================================
-const { WORLD, SPECIES, LIGHTS, STAGE_SCALE, STAGE_NAMES } = __m_constants;
+const { WORLD, SPECIES, LIGHTS, STAGE_SCALE, STAGE_NAMES, ACCESSORIES } = __m_constants;
 
 const { W, H, SURFACE, SAND } = WORLD;
 const TAU = Math.PI * 2;
@@ -1660,6 +1799,7 @@ class Renderer {
       alive.add(f.id);
       const p = this._smooth(f.id, f.x, f.y, dt);
       this._drawFish(ctx, f, p.x, p.y, now, state.night);
+      if (f.acc && ACCESSORIES[f.acc]) this._drawAcc(ctx, f, p.x, p.y, now);
       if (f.ready) this._readyIcon(ctx, f, p.x, p.y, now);
     }
     for (const id of this.disp.keys()) if (!alive.has(id)) this.disp.delete(id);
@@ -2159,6 +2299,102 @@ class Renderer {
       const y = p.y + Math.sin(now * 2.5 + d.x) * 2;
       this._dropIcon(ctx, d.k, p.x, y, now, d.x);
     }
+  }
+
+  // ---------- 飾品 ----------
+  // 每種造型的頭頂、眼睛、脖子位置（以身長 L 為單位，面向右邊）
+  _anchors(S) {
+    const A = {
+      jelly:    { hat: [0, -1.0], face: [0, -0.35], neck: [0, 0.08] },
+      seahorse: { hat: [0.1, -0.86], face: [0.15, -0.66], neck: [0.02, -0.35] },
+      crab:     { hat: [0, -0.5], face: [0, -0.58], neck: [0, -0.02] },
+      starfish: { hat: [0, -0.45], face: [0, -0.05], neck: [0, 0.22] },
+      shrimp:   { hat: [0.42, -0.45], face: [0.5, -0.22], neck: [0.2, 0.05] },
+      snail:    { hat: [-0.05, -0.8], face: [0.95, -0.15], neck: [0.6, 0.15] },
+      octopus:  { hat: [0, -1.15], face: [0, -0.4], neck: [0, -0.05] },
+      ray:      { hat: [0.4, -0.22], face: [0.42, -0.07], neck: [0.2, 0.06] },
+      turtle:   { hat: [0.85, -0.22], face: [0.92, -0.07], neck: [0.65, 0.08] },
+      shark:    { hat: [0.6, -0.42], face: [0.74, -0.07], neck: [0.4, 0.3] },
+    }[S.shape];
+    if (A) return A;
+    const rx = S.long ? 1.35 : 1;
+    const ry = S.tall ? 0.62 : S.round ? 0.85 : S.long ? 0.42 : S.shape === 'tang' ? 0.6 : 0.52;
+    return { hat: [rx * 0.45, -ry * 1.0], face: [rx * 0.55, -ry * 0.18], neck: [rx * 0.2, ry * 0.55] };
+  }
+
+  _drawAcc(ctx, f, x, y, now) {
+    const S = SPECIES[f.sp];
+    const A = ACCESSORIES[f.acc];
+    const L = S.size * STAGE_SCALE[f.stage];
+    const noFlip = ['jelly', 'crab', 'starfish', 'octopus'].includes(S.shape);
+    const dir = noFlip ? 1 : f.vx >= 0 ? 1 : -1;
+    const [ax, ay] = this._anchors(S)[A.slot];
+    const s = Math.max(0.55, L / 26);
+    ctx.save();
+    ctx.translate(x + ax * L * dir, y + ay * L);
+    ctx.scale(dir * s, s);
+    ctx.lineJoin = 'round';
+    switch (f.acc) {
+      case 'bow':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(-10, -10); ctx.lineTo(-10, 2); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(10, -10); ctx.lineTo(10, 2); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#d6407f'; ctx.beginPath(); ctx.arc(0, -4, 3.2, 0, TAU); ctx.fill();
+        break;
+      case 'flower':
+        for (let i = 0; i < 5; i++) {
+          const a = (i * TAU) / 5 + now * 0.3;
+          ctx.fillStyle = A.color;
+          ctx.beginPath(); ctx.arc(Math.cos(a) * 5, -6 + Math.sin(a) * 5, 4, 0, TAU); ctx.fill();
+        }
+        ctx.fillStyle = '#ffc93c'; ctx.beginPath(); ctx.arc(0, -6, 3.2, 0, TAU); ctx.fill();
+        break;
+      case 'glasses':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.ellipse(-4, 0, 6, 4.5, 0, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(8, 0, 5, 4.5, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = A.color; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-10, -1); ctx.lineTo(-16, -3); ctx.moveTo(2, -1); ctx.lineTo(3, -1); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(-7, -2.5, 3, 1.6);
+        break;
+      case 'necklace':
+        for (let i = 0; i < 7; i++) {
+          const a = Math.PI * (0.15 + (i / 6) * 0.7);
+          ctx.fillStyle = A.color;
+          ctx.beginPath(); ctx.arc(Math.cos(a) * 11, Math.sin(a) * 6 - 4, 2.6, 0, TAU); ctx.fill();
+        }
+        break;
+      case 'scarf':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.ellipse(0, 0, 11, 4.5, 0, 0, TAU); ctx.fill();
+        ctx.save(); ctx.translate(-6, 2); ctx.rotate(0.4 + Math.sin(now * 4) * 0.25);
+        ctx.fillRect(-3, 0, 6, 12); ctx.restore();
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        for (let i = -8; i <= 8; i += 4) ctx.fillRect(i, -1, 1.5, 3);
+        break;
+      case 'crown':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-10, -12); ctx.lineTo(-5, -6); ctx.lineTo(0, -14); ctx.lineTo(5, -6); ctx.lineTo(10, -12); ctx.lineTo(10, 0); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#ff4d6d'; ctx.beginPath(); ctx.arc(0, -4, 2.2, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#4fd1ff'; ctx.beginPath(); ctx.arc(-6, -3, 1.6, 0, TAU); ctx.arc(6, -3, 1.6, 0, TAU); ctx.fill();
+        break;
+      case 'pirate':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.moveTo(-15, 0); ctx.quadraticCurveTo(0, -24, 15, 0); ctx.quadraticCurveTo(0, -5, -15, 0); ctx.fill();
+        ctx.fillStyle = '#f5f5f5'; ctx.beginPath(); ctx.arc(0, -8, 3, 0, TAU); ctx.fill();
+        ctx.fillRect(-4, -5.5, 8, 1.4);
+        ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-14, -1); ctx.quadraticCurveTo(0, -5, 14, -1); ctx.stroke();
+        break;
+      case 'halo':
+        ctx.strokeStyle = A.color; ctx.lineWidth = 3;
+        ctx.shadowColor = '#fff3a6'; ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.ellipse(0, -10 + Math.sin(now * 2) * 1.5, 11, 3.5, 0, 0, TAU); ctx.stroke();
+        break;
+      default:
+        break;
+    }
+    ctx.restore();
   }
 
   // 海洋生物可以採集時，頭上冒出發光的資源泡泡
@@ -2866,14 +3102,626 @@ class GameEngine {
 return { GameEngine };
 })();
 
+// ===== peg.js =====
+const __m_peg = (() => {
+// =========================================================
+// 深海彈珠冒險：彈珠台 Roguelike 小遊戲
+// 上方是戰鬥列（玩家在左、敵人從右邊逼近），下方是彈珠台。
+// 每回合：瞄準 → 發射彈珠 → 每碰到一顆釘子累積傷害 → 彈珠掉出底部後結算
+// → 敵人前進或攻擊。打贏一場可以選新彈珠、遺物或回血。
+// =========================================================
+const { sfx } = __m_audio;
+
+const BW = 600, BH = 820;           // 邏輯尺寸
+const STRIP = 200;                  // 戰鬥列高度
+const LX = BW / 2, LY = STRIP + 18; // 發射口
+const TAU = Math.PI * 2;
+const GRAV = 900;
+const rnd = (a, b) => a + Math.random() * (b - a);
+const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+
+const ORBS = {
+  stone:   { name: '石子彈', dmg: 2, crit: 4, color: '#b8c4cf', desc: '最基本的彈珠' },
+  bubble:  { name: '泡泡彈', dmg: 1, crit: 3, color: '#9fe8ff', split: true, desc: '第一次碰撞時分裂成兩顆' },
+  urchin:  { name: '海膽彈', dmg: 3, crit: 5, color: '#a26bd6', desc: '傷害比較高' },
+  whirl:   { name: '漩渦彈', dmg: 1, crit: 3, color: '#4fd1c5', aoe: true, desc: '傷害打到所有敵人' },
+  anchor:  { name: '鐵錨彈', dmg: 4, crit: 8, color: '#7d8794', heavy: true, desc: '很重，掉得很快' },
+  torpedo: { name: '魚雷彈', dmg: 2, crit: 5, color: '#ff8a3d', pierce: 5, desc: '前 5 次碰撞直接穿過去' },
+};
+
+const RELICS = {
+  starfish: { name: '幸運海星', desc: '每個彈珠台多 1 顆暴擊釘' },
+  scale:    { name: '金鱗片',   desc: '有暴擊的那一發，額外 +6 傷害' },
+  coral:    { name: '再生珊瑚', desc: '打到刷新釘時回復 6 HP' },
+  shell:    { name: '厚殼',     desc: '最大 HP +15，並回復 15' },
+  powder:   { name: '深海火藥', desc: '炸彈爆炸的傷害 +15' },
+  tide:     { name: '潮汐',     desc: '每場戰鬥開始時回復 6 HP' },
+};
+
+const FOES = {
+  urchin: { name: '海膽兵',   hp: 18,  atk: 3, color: '#8e5bd6' },
+  crab:   { name: '鐵甲蟹',   hp: 26,  atk: 4, color: '#e8452c', armor: 2 },
+  eel:    { name: '電鰻',     hp: 22,  atk: 3, color: '#4caf50', ranged: 3 },
+  squid:  { name: '深淵大王烏賊', hp: 150, atk: 6, color: '#e2559a', boss: true, ranged: 5, summon: 3 },
+};
+
+const BATTLES = [
+  [['urchin', 3], ['urchin', 5]],
+  [['crab', 3], ['eel', 5]],
+  [['urchin', 2], ['eel', 4], ['crab', 5]],
+  [['squid', 4]],
+];
+const PAYOUT = [1.2, 1.6, 2.2, 3]; // 打贏第 n 場之後收手可拿回的倍數
+
+const slotX = (pos) => 175 + (pos - 1) * 95;
+
+class PegGame {
+  constructor(canvas, hooks) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.hooks = hooks; // onBattleWon(index), onLose(), onUpdate()
+    this.maxHp = 60;
+    this.hp = 60;
+    this.deck = ['stone', 'stone', 'bubble'];
+    this.relics = [];
+    this.battle = 0;
+    this.tears = 0;      // 這次冒險撿到的人魚之淚
+    this.particles = [];
+    this.texts = [];
+    this.aim = -Math.PI / 2 + 0.25;
+    this.mode = 'idle';
+    this._bind();
+    this._resize();
+    this.ro = new ResizeObserver(() => this._resize());
+    this.ro.observe(canvas.parentElement);
+    let last = performance.now();
+    const loop = (now) => {
+      const dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+      try { this._update(dt); this._draw(now / 1000); } catch (e) { console.error(e); }
+      this.raf = requestAnimationFrame(loop);
+    };
+    this.raf = requestAnimationFrame(loop);
+  }
+
+  destroy() {
+    cancelAnimationFrame(this.raf);
+    this.ro.disconnect();
+    this.canvas.removeEventListener('pointermove', this._pm);
+    this.canvas.removeEventListener('pointerdown', this._pd);
+    window.removeEventListener('pointerup', this._pu);
+  }
+
+  has(r) { return this.relics.includes(r); }
+
+  // ---------------- 戰鬥流程 ----------------
+  startBattle(index) {
+    this.battle = index;
+    this.foes = BATTLES[index].map(([type, pos]) => ({ type, pos, ...FOES[type], maxHp: FOES[type].hp, turn: 0, shake: 0 }));
+    this._layout();
+    this.drawPile = shuffle([...this.deck]);
+    this.current = this.drawPile.pop();
+    if (this.has('tide')) this._heal(6);
+    this.mode = 'aim';
+    this.hooks.onUpdate?.();
+  }
+
+  _nextOrb() {
+    if (!this.drawPile.length) this.drawPile = shuffle([...this.deck]);
+    this.current = this.drawPile.pop();
+  }
+
+  addOrb(id) { this.deck.push(id); }
+  addRelic(id) {
+    this.relics.push(id);
+    if (id === 'shell') { this.maxHp += 15; this._heal(15); }
+  }
+  heal(n) { this._heal(n); }
+  _heal(n) { this.hp = Math.min(this.maxHp, this.hp + n); }
+
+  // 釘子配置：交錯排列，隨機挖空，加上幾顆大石頭
+  _layout() {
+    const pegs = [];
+    const rows = 11;
+    for (let r = 0; r < rows; r++) {
+      const y = STRIP + 90 + r * 44;
+      const off = r % 2 ? 26 : 0;
+      for (let x = 44 + off; x < BW - 30; x += 52) {
+        if (Math.random() < 0.14) continue;
+        pegs.push({ x: x + rnd(-4, 4), y: y + rnd(-3, 3), r: 8, type: 'n', gone: false, hit: false, bombHits: 0 });
+      }
+    }
+    this.pegs = pegs;
+    this.rocks = [];
+    for (let i = 0; i < 3; i++) {
+      const rock = { x: rnd(90, BW - 90), y: rnd(STRIP + 200, BH - 160), r: rnd(16, 24) };
+      this.rocks.push(rock);
+      this.pegs = this.pegs.filter((p) => Math.hypot(p.x - rock.x, p.y - rock.y) > rock.r + 16);
+    }
+    this._assignSpecial(true);
+    // 低機率出現人魚之淚釘（Boss 戰機率高一點）
+    if (Math.random() < (this.battle === BATTLES.length - 1 ? 0.35 : 0.2)) {
+      const n = this.pegs.filter((p) => p.type === 'n');
+      if (n.length) n[Math.floor(Math.random() * n.length)].type = 't';
+    }
+  }
+
+  _assignSpecial(withBombs) {
+    const live = this.pegs.filter((p) => !p.gone && p.type !== 'b' && p.type !== 't');
+    for (const p of live) p.type = 'n';
+    shuffle(live);
+    const crits = 2 + (this.has('starfish') ? 1 : 0);
+    live.slice(0, crits).forEach((p) => { p.type = 'c'; });
+    if (live[crits]) live[crits].type = 'r';
+    if (withBombs) live.slice(crits + 1, crits + 3).forEach((p) => { p.type = 'b'; p.bombHits = 0; });
+  }
+
+  _refreshBoard() {
+    for (const p of this.pegs) { p.gone = false; p.hit = false; if (p.type === 'b') p.bombHits = 0; }
+    this._assignSpecial(false);
+    this.texts.push({ x: BW / 2, y: STRIP + 60, t: 0, s: '彈珠台刷新！', c: '#7dff9b', big: true });
+  }
+
+  // ---------------- 輸入 ----------------
+  _bind() {
+    const toLocal = (e) => {
+      const r = this.canvas.getBoundingClientRect();
+      return { x: (e.clientX - r.left - this.ox) / this.sc, y: (e.clientY - r.top - this.oy) / this.sc };
+    };
+    const setAim = (p) => {
+      let a = Math.atan2(p.y - LY, p.x - LX);
+      if (a < 0.08 && a > -Math.PI / 2) a = 0.08;
+      if (a < -Math.PI / 2 || a > Math.PI - 0.08) a = Math.PI - 0.08;
+      this.aim = a;
+    };
+    this._pm = (e) => { if (this.mode === 'aim') setAim(toLocal(e)); };
+    this._pd = (e) => {
+      sfx.unlock();
+      if (this.mode !== 'aim') return;
+      setAim(toLocal(e));
+      this.pressing = true;
+    };
+    this._pu = () => {
+      if (this.pressing && this.mode === 'aim') this._shoot();
+      this.pressing = false;
+    };
+    this.canvas.addEventListener('pointermove', this._pm);
+    this.canvas.addEventListener('pointerdown', this._pd);
+    window.addEventListener('pointerup', this._pu);
+  }
+
+  _resize() {
+    const box = this.canvas.parentElement.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.canvas.width = Math.round(box.width * dpr);
+    this.canvas.height = Math.round(box.height * dpr);
+    this.dpr = dpr;
+    this.sc = Math.min(box.width / BW, box.height / BH);
+    this.ox = (box.width - BW * this.sc) / 2;
+    this.oy = (box.height - BH * this.sc) / 2;
+  }
+
+  // ---------------- 發射與物理 ----------------
+  _shoot() {
+    const O = ORBS[this.current];
+    const sp = 620;
+    this.balls = [{ x: LX, y: LY, vx: Math.cos(this.aim) * sp, vy: Math.sin(this.aim) * sp, r: 8, pierce: O.pierce || 0, split: !!O.split, still: 0 }];
+    this.shot = { orb: this.current, hits: 0, crit: false, refresh: false, bonus: 0, t: 0 };
+    for (const p of this.pegs) p.hit = false;
+    this.mode = 'shoot';
+    sfx.tap();
+  }
+
+  _physics(dt) {
+    const O = ORBS[this.shot.orb];
+    const g = GRAV * (O.heavy ? 1.5 : 1);
+    for (const b of this.balls) {
+      b.vy += g * dt;
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.9; }
+      if (b.x > BW - b.r) { b.x = BW - b.r; b.vx = -Math.abs(b.vx) * 0.9; }
+      if (b.y < STRIP + b.r && b.vy < 0) { b.y = STRIP + b.r; b.vy = Math.abs(b.vy) * 0.8; }
+      for (const rk of this.rocks) this._bounce(b, rk.x, rk.y, rk.r, 0.6);
+      for (const p of this.pegs) {
+        if (p.gone) continue;
+        const dx = b.x - p.x, dy = b.y - p.y;
+        const rr = b.r + p.r;
+        if (dx * dx + dy * dy > rr * rr) continue;
+        const first = !p.hit;
+        if (first) this._hitPeg(p, b);
+        if (p.gone) continue; // 炸彈剛爆炸
+        if (b.pierce > 0 && first && p.type !== 'b') { b.pierce--; continue; }
+        if (!first && b.pierce > 0 && p.type !== 'b') continue;
+        this._bounce(b, p.x, p.y, p.r, 0.72);
+      }
+      const spd = Math.hypot(b.vx, b.vy);
+      if (spd > 1100) { b.vx *= 1100 / spd; b.vy *= 1100 / spd; }
+      // 卡住就輕推一下
+      if (spd < 25) { b.still += dt; if (b.still > 1.2) { b.vx += rnd(-120, 120); b.vy -= 60; b.still = 0; } } else b.still = 0;
+    }
+    this.balls = this.balls.filter((b) => b.y < BH + 20);
+  }
+
+  _bounce(b, px, py, pr, e) {
+    const dx = b.x - px, dy = b.y - py;
+    const d = Math.hypot(dx, dy) || 0.001;
+    const rr = b.r + pr;
+    if (d >= rr) return;
+    const nx = dx / d, ny = dy / d;
+    b.x = px + nx * rr;
+    b.y = py + ny * rr;
+    const vn = b.vx * nx + b.vy * ny;
+    if (vn < 0) {
+      b.vx -= (1 + e) * vn * nx;
+      b.vy -= (1 + e) * vn * ny;
+      b.vx += rnd(-12, 12);
+    }
+  }
+
+  _hitPeg(p, b) {
+    p.hit = true;
+    const s = this.shot;
+    if (p.type === 'b') {
+      p.bombHits++;
+      sfx.bubble(0.15);
+      if (p.bombHits >= 2) {
+        p.gone = true;
+        const dmg = 20 + (this.has('powder') ? 15 : 0);
+        s.bonus += dmg;
+        this._burst(p.x, p.y, '#ffb347', 26);
+        this.texts.push({ x: p.x, y: p.y, t: 0, s: `爆炸 +${dmg}`, c: '#ffb347' });
+        for (const o of this.balls) {
+          const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1;
+          if (d < 120) { o.vx += (dx / d) * 500; o.vy += (dy / d) * 500 - 200; }
+        }
+        sfx.tap();
+      }
+      return;
+    }
+    s.hits++;
+    if (p.type === 't') {
+      p.type = 'n';
+      this.tears++;
+      sfx.pearl();
+      this._burst(p.x, p.y, '#ff8fd0', 22);
+      this.texts.push({ x: p.x, y: p.y - 10, t: 0, s: '+1 人魚之淚', c: '#ffb3e1', big: true });
+    } else if (p.type === 'c') { s.crit = true; sfx.coin(); this._burst(p.x, p.y, '#ffd84a', 10); }
+    else if (p.type === 'r') { s.refresh = true; sfx.chime(); this._burst(p.x, p.y, '#7dff9b', 12); }
+    else sfx.bubble(0.07);
+    if (b.split) {
+      b.split = false;
+      this.balls.push({ ...b, vx: -b.vx, split: false });
+    }
+  }
+
+  _endShot() {
+    const s = this.shot;
+    const O = ORBS[s.orb];
+    for (const p of this.pegs) if (p.hit && p.type !== 'b') p.gone = true;
+    let dmg = s.hits * (s.crit ? O.crit : O.dmg) + s.bonus + (s.crit && this.has('scale') ? 6 : 0);
+    if (s.refresh) {
+      if (this.has('coral')) this._heal(6);
+      this._refreshBoard();
+    }
+    // 版面快空了就自動刷新
+    if (this.pegs.filter((p) => !p.gone).length < this.pegs.length * 0.15) this._refreshBoard();
+    this.pending = { dmg, crit: s.crit, aoe: !!O.aoe };
+    this.mode = 'resolve';
+    this.timer = 0;
+  }
+
+  _applyDamage() {
+    const { dmg, crit, aoe } = this.pending;
+    const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
+    const targets = aoe ? alive : alive.slice(0, 1);
+    for (const f of targets) {
+      const real = Math.max(0, dmg - (f.armor || 0));
+      f.hp = Math.max(0, f.hp - real);
+      f.shake = 0.4;
+      this.texts.push({ x: slotX(f.pos), y: 90, t: 0, s: `-${real}`, c: crit ? '#ffd84a' : '#ffffff', big: true });
+      this._burst(slotX(f.pos), 140, f.color, 10);
+    }
+    if (targets.length) sfx.tap();
+  }
+
+  _enemyTurn() {
+    const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
+    for (const f of alive) {
+      f.turn++;
+      if (f.summon && f.turn % f.summon === 0 && !this.foes.some((o) => o.hp > 0 && o.pos === 5)) {
+        this.foes.push({ type: 'urchin', pos: 5, ...FOES.urchin, maxHp: FOES.urchin.hp, turn: 0, shake: 0 });
+        this.texts.push({ x: slotX(5), y: 60, t: 0, s: '召喚！', c: '#ff9ccb' });
+      }
+      const reach = f.ranged || 1;
+      if (f.pos <= reach) {
+        this.hp = Math.max(0, this.hp - f.atk);
+        this.hurt = 0.4;
+        this.texts.push({ x: 70, y: 90, t: 0, s: `-${f.atk}`, c: '#ff6b6b', big: true });
+      } else if (!alive.some((o) => o !== f && o.hp > 0 && o.pos === f.pos - 1)) {
+        f.pos--;
+      }
+    }
+  }
+
+  _intent(f) {
+    const reach = f.ranged || 1;
+    return f.pos <= reach ? `攻擊 ${f.atk}` : '前進';
+  }
+
+  // ---------------- 每幀 ----------------
+  _update(dt) {
+    if (this.mode === 'shoot') {
+      const steps = Math.ceil(dt / (1 / 240));
+      for (let i = 0; i < steps; i++) this._physics(dt / steps);
+      this.shot.t += dt;
+      if (!this.balls.length || this.shot.t > 14) this._endShot();
+    } else if (this.mode === 'resolve') {
+      this.timer += dt;
+      if (this.timer > 0.35 && !this.pending.done) { this.pending.done = true; this._applyDamage(); }
+      if (this.timer > 0.9) {
+        if (this.foes.every((f) => f.hp <= 0)) {
+          this.mode = 'won';
+          sfx.chime();
+          if (this.battle === BATTLES.length - 1 && Math.random() < 0.5) {
+            this.tears++;
+            this.texts.push({ x: BW / 2, y: 110, t: 0, s: 'Boss 掉落：人魚之淚！', c: '#ffb3e1', big: true });
+          }
+          this.hooks.onBattleWon?.(this.battle);
+        } else {
+          this.mode = 'enemy';
+          this.timer = 0;
+          this._enemyTurn();
+        }
+      }
+    } else if (this.mode === 'enemy') {
+      this.timer += dt;
+      if (this.timer > 0.7) {
+        if (this.hp <= 0) { this.mode = 'lost'; this.hooks.onLose?.(); }
+        else { this._nextOrb(); this.mode = 'aim'; }
+      }
+    }
+    for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);
+    this.hurt = Math.max(0, (this.hurt || 0) - dt);
+    for (const p of this.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.t += dt; }
+    this.particles = this.particles.filter((p) => p.t < p.life);
+    for (const t of this.texts) t.t += dt;
+    this.texts = this.texts.filter((t) => t.t < 1.2);
+    this.hooks.onUpdate?.();
+  }
+
+  _burst(x, y, color, n) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * TAU, s = rnd(60, 220);
+      this.particles.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 80, t: 0, life: rnd(0.4, 0.8), color });
+    }
+  }
+
+  // 瞄準線：模擬到第一次碰撞為止
+  _preview() {
+    const pts = [];
+    let x = LX, y = LY, vx = Math.cos(this.aim) * 620, vy = Math.sin(this.aim) * 620;
+    const g = GRAV * (ORBS[this.current]?.heavy ? 1.5 : 1);
+    const dt = 1 / 60;
+    for (let i = 0; i < 90; i++) {
+      vy += g * dt; x += vx * dt; y += vy * dt;
+      if (x < 8 || x > BW - 8) { vx = -vx; x = Math.max(8, Math.min(BW - 8, x)); }
+      pts.push([x, y]);
+      if (this.pegs.some((p) => !p.gone && Math.hypot(p.x - x, p.y - y) < p.r + 8)) break;
+      if (this.rocks.some((r) => Math.hypot(r.x - x, r.y - y) < r.r + 8) || y > BH) break;
+    }
+    return pts;
+  }
+
+  // ---------------- 繪製 ----------------
+  _draw(now) {
+    const ctx = this.ctx;
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.fillStyle = '#031423';
+    ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.translate(this.ox, this.oy);
+    ctx.scale(this.sc, this.sc);
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect ? ctx.roundRect(0, 0, BW, BH, 18) : ctx.rect(0, 0, BW, BH); ctx.clip();
+
+    // 戰鬥列背景
+    let g = ctx.createLinearGradient(0, 0, 0, STRIP);
+    g.addColorStop(0, '#1b6c8f'); g.addColorStop(1, '#0c3a57');
+    ctx.fillStyle = g; ctx.fillRect(0, 0, BW, STRIP);
+    ctx.fillStyle = '#d9c08a'; ctx.fillRect(0, STRIP - 26, BW, 26);
+    // 彈珠台背景
+    g = ctx.createLinearGradient(0, STRIP, 0, BH);
+    g.addColorStop(0, '#0a2f4a'); g.addColorStop(1, '#04192b');
+    ctx.fillStyle = g; ctx.fillRect(0, STRIP, BW, BH - STRIP);
+
+    if (this.foes) this._drawBattle(ctx, now);
+    if (this.pegs) this._drawBoard(ctx, now);
+
+    for (const p of this.particles) {
+      ctx.globalAlpha = 1 - p.t / p.life;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, 3, 0, TAU); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    for (const t of this.texts) {
+      const a = 1 - t.t / 1.2;
+      ctx.globalAlpha = a;
+      ctx.font = `800 ${t.big ? 28 : 18}px "M PLUS Rounded 1c", system-ui`;
+      ctx.textAlign = 'center';
+      ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,20,40,0.8)';
+      ctx.strokeText(t.s, t.x, t.y - t.t * 40);
+      ctx.fillStyle = t.c; ctx.fillText(t.s, t.x, t.y - t.t * 40);
+    }
+    ctx.globalAlpha = 1;
+    ctx.restore();
+  }
+
+  _drawBattle(ctx, now) {
+    const base = STRIP - 30;
+    // 玩家：戴頭盔的小河豚
+    const hx = 70, hy = base - 34 + Math.sin(now * 2) * 3;
+    ctx.save();
+    if (this.hurt > 0) ctx.translate(Math.sin(now * 80) * 4, 0);
+    ctx.fillStyle = '#ffd36e';
+    ctx.beginPath(); ctx.arc(hx, hy, 28, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(180,230,255,0.35)'; ctx.strokeStyle = '#d8f4ff'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.arc(hx, hy - 4, 34, Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+    ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx + 10, hy - 6, 7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#10202c'; ctx.beginPath(); ctx.arc(hx + 12, hy - 6, 4, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#ff9a5c';
+    ctx.beginPath(); ctx.moveTo(hx - 26, hy); ctx.lineTo(hx - 42, hy - 12); ctx.lineTo(hx - 42, hy + 12); ctx.fill();
+    ctx.restore();
+    this._hpBar(ctx, hx - 40, base + 4, 80, this.hp, this.maxHp, '#4ade80');
+
+    for (const f of this.foes) {
+      if (f.hp <= 0) continue;
+      const x = slotX(f.pos) + (f.shake > 0 ? Math.sin(now * 90) * 5 : 0);
+      this._drawFoe(ctx, f, x, base, now);
+      this._hpBar(ctx, x - 36, base + 4, 72, f.hp, f.maxHp, '#ff6b6b');
+      ctx.font = '700 13px "M PLUS Rounded 1c", system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#fff4c2';
+      const top = f.boss ? base - 128 : base - 78;
+      ctx.fillText(`${f.name}・${this._intent(f)}`, x, top);
+    }
+  }
+
+  _drawFoe(ctx, f, x, base, now) {
+    ctx.save();
+    ctx.translate(x, base);
+    ctx.fillStyle = f.color;
+    if (f.type === 'urchin') {
+      const y = -30;
+      ctx.strokeStyle = f.color; ctx.lineWidth = 3;
+      for (let i = 0; i < 16; i++) { const a = (i / 16) * TAU + now * 0.5; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 16, y + Math.sin(a) * 16); ctx.lineTo(Math.cos(a) * 30, y + Math.sin(a) * 30); ctx.stroke(); }
+      ctx.beginPath(); ctx.arc(0, y, 20, 0, TAU); ctx.fill();
+      this._eyes(ctx, -7, y - 3, 7, y - 3);
+    } else if (f.type === 'crab') {
+      ctx.beginPath(); ctx.ellipse(0, -22, 30, 20, 0, Math.PI, 0); ctx.fill();
+      ctx.fillRect(-30, -24, 60, 8);
+      for (const s of [-1, 1]) { ctx.beginPath(); ctx.ellipse(s * 34, -38, 12, 9, s * 0.5, 0, TAU); ctx.fill(); }
+      ctx.fillStyle = '#9aa4b0'; ctx.fillRect(-20, -46, 40, 6);
+      this._eyes(ctx, -9, -50, 9, -50);
+    } else if (f.type === 'eel') {
+      ctx.strokeStyle = f.color; ctx.lineWidth = 16; ctx.lineCap = 'round';
+      ctx.beginPath();
+      for (let i = 0; i <= 10; i++) { const yy = -10 - i * 6; const xx = Math.sin(now * 3 + i * 0.7) * 10; i ? ctx.lineTo(xx, yy) : ctx.moveTo(xx, yy); }
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.beginPath(); ctx.arc(Math.sin(now * 3 + 7) * 10, -70, 4, 0, TAU); ctx.fill();
+      this._eyes(ctx, Math.sin(now * 3 + 7) * 10 - 6, -72, Math.sin(now * 3 + 7) * 10 + 6, -72);
+    } else if (f.type === 'squid') {
+      ctx.strokeStyle = f.color; ctx.lineWidth = 9; ctx.lineCap = 'round';
+      for (let i = 0; i < 8; i++) {
+        const bx = (i - 3.5) * 10;
+        ctx.beginPath(); ctx.moveTo(bx, -40);
+        ctx.quadraticCurveTo(bx * 2 + Math.sin(now * 2 + i) * 12, -10, bx * 2.6 + Math.sin(now * 2.5 + i) * 10, 0);
+        ctx.stroke();
+      }
+      ctx.beginPath(); ctx.ellipse(0, -80, 40, 52, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-40, -110); ctx.lineTo(0, -150); ctx.lineTo(40, -110); ctx.fill();
+      this._eyes(ctx, -15, -72, 15, -72, 9);
+    }
+    ctx.restore();
+  }
+
+  _eyes(ctx, x1, y1, x2, y2, r = 6) {
+    for (const [x, y] of [[x1, y1], [x2, y2]]) {
+      ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#10202c'; ctx.beginPath(); ctx.arc(x - r * 0.25, y, r * 0.55, 0, TAU); ctx.fill();
+    }
+  }
+
+  _hpBar(ctx, x, y, w, v, max, color) {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x, y, w, 12);
+    ctx.fillStyle = color; ctx.fillRect(x, y, (w * v) / max, 12);
+    ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+    ctx.fillText(`${v}/${max}`, x + w / 2, y + 10);
+  }
+
+  _drawBoard(ctx, now) {
+    for (const rk of this.rocks) {
+      ctx.fillStyle = '#4b5a6b';
+      ctx.beginPath(); ctx.arc(rk.x, rk.y, rk.r, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.15)';
+      ctx.beginPath(); ctx.arc(rk.x - rk.r * 0.3, rk.y - rk.r * 0.3, rk.r * 0.35, 0, TAU); ctx.fill();
+    }
+    for (const p of this.pegs) {
+      if (p.gone) continue;
+      if (p.type === 't') {
+        // 人魚之淚釘：粉紅色淚滴
+        ctx.fillStyle = `rgba(255,143,208,${0.3 + Math.sin(now * 5) * 0.15})`;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 9, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#ff8fd0';
+        ctx.beginPath(); ctx.moveTo(p.x, p.y - 13); ctx.quadraticCurveTo(p.x + 10, p.y, p.x, p.y + 9); ctx.quadraticCurveTo(p.x - 10, p.y, p.x, p.y - 13); ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.8)';
+        ctx.beginPath(); ctx.arc(p.x - 2.5, p.y, 2.2, 0, TAU); ctx.fill();
+        continue;
+      }
+      const col = { n: '#8fd3ff', c: '#ffd84a', r: '#6dff9b', b: '#2b2f38' }[p.type];
+      ctx.globalAlpha = p.hit && p.type !== 'b' ? 0.35 : 1;
+      if (p.type === 'c' || p.type === 'r') {
+        ctx.fillStyle = col + '55';
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 5 + Math.sin(now * 4) * 1.5, 0, TAU); ctx.fill();
+      }
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r + (p.type === 'b' ? 3 : 0), 0, TAU); ctx.fill();
+      if (p.type === 'b') {
+        ctx.strokeStyle = p.bombHits ? '#ff6b3d' : '#ffb347'; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(p.x + 5, p.y - 8); ctx.quadraticCurveTo(p.x + 12, p.y - 16, p.x + 8, p.y - 20); ctx.stroke();
+        if (p.bombHits) { ctx.fillStyle = '#ff6b3d'; ctx.beginPath(); ctx.arc(p.x + 8, p.y - 20, 3 + Math.sin(now * 20) * 1.5, 0, TAU); ctx.fill(); }
+      } else {
+        ctx.fillStyle = 'rgba(255,255,255,0.55)';
+        ctx.beginPath(); ctx.arc(p.x - 2.5, p.y - 2.5, 2.5, 0, TAU); ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    // 發射口
+    ctx.fillStyle = '#d9c08a';
+    ctx.beginPath(); ctx.arc(LX, LY - 6, 16, 0, Math.PI); ctx.fill();
+    if (this.mode === 'aim') {
+      const pts = this._preview();
+      ctx.fillStyle = 'rgba(255,255,255,0.7)';
+      pts.forEach(([x, y], i) => { if (i % 3 === 0) { ctx.beginPath(); ctx.arc(x, y, 2.4, 0, TAU); ctx.fill(); } });
+      this._orb(ctx, LX, LY, this.current);
+    }
+    if (this.mode === 'shoot') for (const b of this.balls) this._orb(ctx, b.x, b.y, this.shot.orb);
+
+    // 本發累積傷害
+    if (this.shot && (this.mode === 'shoot' || this.mode === 'resolve')) {
+      const O = ORBS[this.shot.orb];
+      const dmg = this.shot.hits * (this.shot.crit ? O.crit : O.dmg) + this.shot.bonus + (this.shot.crit && this.has('scale') ? 6 : 0);
+      ctx.font = '800 22px "M PLUS Rounded 1c", system-ui';
+      ctx.textAlign = 'right';
+      ctx.fillStyle = this.shot.crit ? '#ffd84a' : '#ffffff';
+      ctx.fillText(`${this.shot.crit ? '暴擊 ' : ''}${dmg}`, BW - 16, STRIP + 32);
+    }
+  }
+
+  _orb(ctx, x, y, id) {
+    const O = ORBS[id];
+    if (!O) return;
+    const g = ctx.createRadialGradient(x - 3, y - 3, 1, x, y, 9);
+    g.addColorStop(0, '#ffffff'); g.addColorStop(1, O.color);
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(x, y, 8, 0, TAU); ctx.fill();
+  }
+}
+
+return { ORBS, RELICS, BATTLES, PAYOUT, PegGame };
+})();
+
 // ===== app.js =====
 const __m_app = (() => {
 // 介面與輸入：大廳、遊戲主畫面、商店、邀請
 const { GameEngine } = __m_engine;
 const { Renderer } = __m_renderer;
-const { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION } = __m_constants;
+const { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS } = __m_constants;
 const { initSupabase, testSupabase, SupabaseSync } = __m_net;
 const { sfx } = __m_audio;
+const { PegGame, ORBS, RELICS, BATTLES, PAYOUT } = __m_peg;
 
 {
   const $ = (id) => document.getElementById(id);
@@ -3047,10 +3895,12 @@ const { sfx } = __m_audio;
     $('pearls').textContent = s.pearls;
     $('shells').textContent = s.shells;
     $('gems').textContent = s.gems;
+    $('tears').textContent = s.tears;
     const bless = (s.blessUntil || 0) - s.t;
     $('blessChip').classList.toggle('hidden', bless <= 0);
     if (bless > 0) $('blessChip').textContent = `變異祝福 ${Math.ceil(bless / 60)} 分`;
     updateObserve();
+    if (!$('pegModal').classList.contains('hidden') && !run && !$('pegSetup').classList.contains('hidden') && document.activeElement !== $('pegAmount')) renderPegSetup();
     $('fishInfo').textContent = `魚 ${s.fish.length}/${MAX_FISH}・稀有 ${s.fish.filter((f) => f.stage === 2).length}`;
     $('waterTxt').textContent = Math.round(s.water) + '%';
     $('waterBar').style.width = s.water + '%';
@@ -3061,7 +3911,7 @@ const { sfx } = __m_audio;
     if (b) b.textContent = s.premium;
     $('nightBtn').textContent = s.night ? '切換白天' : '開夜燈';
     $('game').classList.toggle('night', s.night);
-    const key = [s.coins, s.pearls, s.shells, s.gems, s.premium, s.fish.length, s.light, s.ownedLights.join()].join('|');
+    const key = [s.coins, s.pearls, s.shells, s.gems, s.tears, JSON.stringify(s.accessories), s.premium, s.fish.length, s.light, s.ownedLights.join()].join('|');
     if (key !== shopKey && !$('shop').classList.contains('hidden')) renderShop();
     shopKey = key;
   }
@@ -3108,6 +3958,9 @@ const { sfx } = __m_audio;
     clearInterval(hudTimer);
     stopCanvas?.();
     closeObserve();
+    if (run) finishRun(0, '離開房間');
+    peg?.destroy(); peg = null;
+    $('pegModal').classList.add('hidden');
     const eng = engine;
     engine = null;
     if (eng) eng.stop();
@@ -3154,6 +4007,16 @@ const { sfx } = __m_audio;
       hv.classList.remove('hidden');
       $('obsHarvestText').textContent = f.ready ? `可以採集了：${names[f.ready.k]} ×${f.ready.v}` : '還在準備中，等牠頭上冒出泡泡';
       $('obsHarvestBtn').disabled = !f.ready;
+    }
+    {
+      const st = engine.state;
+      const owned = Object.entries(st.accessories || {}).filter(([id, n]) => n > 0 && ACCESSORIES[id]);
+      const kids = [h('span', { class: 'lbl2' }, f.acc && ACCESSORIES[f.acc] ? `飾品：${ACCESSORIES[f.acc].name}` : '飾品：沒有戴')];
+      if (f.acc) kids.push(h('button', { type: 'button', onclick: () => engine.dispatch({ type: 'unequip', id: f.id }) }, '取下'));
+      for (const [id, n] of owned) kids.push(h('button', { type: 'button', class: 'primary', onclick: () => engine.dispatch({ type: 'equip', id: f.id, acc: id }) }, `戴上${ACCESSORIES[id].name}${n > 1 ? ` ×${n}` : ''}`));
+      if (!f.acc && !owned.length) kids.push(h('span', { style: 'opacity:.6' }, '到「飾品店」用人魚之淚購買'));
+      const key = JSON.stringify([f.id, f.acc, owned]);
+      if ($('obsAcc').dataset.key !== key) { $('obsAcc').dataset.key = key; $('obsAcc').replaceChildren(...kids); }
     }
     $('obsBars').replaceChildren(
       bar('飽食', f.full, '#ffb347'),
@@ -3270,7 +4133,10 @@ const { sfx } = __m_audio;
 
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement) return;
-    if (e.key === 'Escape') { $('shop').classList.add('hidden'); $('invite').classList.add('hidden'); closeObserve(); return; }
+    if (e.key === 'Escape') {
+      if (!$('pegModal').classList.contains('hidden')) { closePeg(); return; }
+      $('shop').classList.add('hidden'); $('invite').classList.add('hidden'); closeObserve(); return;
+    }
     if (!engine) return;
     const t = TOOLS.find((x) => x.key === e.key);
     if (t) { tool = t.id; renderTools(); }
@@ -3284,7 +4150,7 @@ const { sfx } = __m_audio;
 
   // ---------------- 商店 ----------------
   let shopTab = 'fish';
-  const TABS = [['fish', '魚類'], ['sea', '海洋生物'], ['decor', '佈置'], ['items', '道具'], ['light', '燈光']];
+  const TABS = [['fish', '魚類'], ['sea', '海洋生物'], ['decor', '佈置'], ['items', '道具'], ['light', '燈光'], ['acc', '人魚飾品店']];
   const buy = (kind, id) => engine?.dispatch({ type: 'buy', kind, id });
 
   function row({ icon, title, sub, label, can, onclick }) {
@@ -3305,7 +4171,8 @@ const { sfx } = __m_audio;
     const s = engine?.state;
     if (!s) return;
     $('shopCoins').textContent = s.coins;
-    $('shopPearls').textContent = `${s.pearls}・貝殼 ${s.shells}・海晶石 ${s.gems}`;
+    document.querySelector('#shop h2').textContent = shopTab === 'acc' ? '人魚飾品店' : '共同商店';
+    $('shopPearls').textContent = `${s.pearls}・貝殼 ${s.shells}・海晶石 ${s.gems}・${TEARS} ${s.tears}`;
     $('shopTabs').replaceChildren(...TABS.map(([id, label]) =>
       h('button', { role: 'tab', 'aria-selected': String(shopTab === id), onclick: () => { shopTab = id; renderShop(); } }, label)));
     let items = [];
@@ -3340,6 +4207,16 @@ const { sfx } = __m_audio;
           label: `使用 ${BLESS.gems} 海晶石`, can: s.gems >= BLESS.gems, onclick: () => buy('bless', 'bless'),
         }),
       ];
+    } else if (shopTab === 'acc') {
+      const slotName = { hat: '戴在頭上', face: '戴在臉上', neck: '戴在脖子' };
+      items = [
+        h('li', { class: 'grp' }, `用「${TEARS}」購買，只能從彈珠冒險取得（目前 ${s.tears} 顆）。買來的飾品可以在觀察面板幫生物戴上。`),
+        ...Object.entries(ACCESSORIES).map(([id, A]) => row({
+          icon: h('span', { class: 'ic', style: `background:${A.color};box-shadow:inset 0 0 0 3px rgba(255,255,255,.35);border-radius:50%` }),
+          title: A.name, sub: `${slotName[A.slot]}・已擁有 ${s.accessories[id] || 0} 個（不含戴著的）`,
+          label: `購買 ${A.cost} ${TEARS}`, can: s.tears >= A.cost, onclick: () => buy('acc', id),
+        })),
+      ];
     } else {
       items = Object.entries(LIGHTS).map(([id, L]) => {
         const owned = s.ownedLights.includes(id);
@@ -3356,7 +4233,156 @@ const { sfx } = __m_audio;
     $('shopItems').replaceChildren(...items);
   }
 
-  $('shopBtn').addEventListener('click', () => { renderShop(); $('shop').classList.remove('hidden'); });
+  $('shopBtn').addEventListener('click', () => { if (shopTab === 'acc') shopTab = 'fish'; renderShop(); $('shop').classList.remove('hidden'); });
+  $('accBtn').addEventListener('click', () => { shopTab = 'acc'; renderShop(); $('shop').classList.remove('hidden'); });
+
+  // ---------------- 深海彈珠冒險 ----------------
+  let peg = null;        // PegGame
+  let run = null;        // { betId, cur, amount, won }
+  let pegCur = 'coins';
+  let lastInfo = 0;
+
+  function renderPegSetup() {
+    const s = engine?.state;
+    if (!s) return;
+    $('pegCurs').replaceChildren(...Object.entries(CURRENCY).map(([id, label]) =>
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(pegCur === id), onclick: () => { pegCur = id; renderPegSetup(); } },
+        `${label} ${s[id]}`)));
+    const have = s[pegCur];
+    $('pegHave').textContent = `目前有 ${have} ${CURRENCY[pegCur]}`;
+    const amt = $('pegAmount');
+    amt.max = String(have);
+    if (!amt.value || Number(amt.value) > have) amt.value = String(Math.max(1, Math.min(have, pegCur === 'coins' ? 50 : 3)));
+    const a = Math.max(0, Math.floor(Number(amt.value) || 0));
+    $('pegPay').replaceChildren(...PAYOUT.map((m, i) =>
+      h('span', {}, i === 3 ? '打倒 Boss' : `贏第 ${i + 1} 場`, h('b', {}, `×${m}`), `${Math.floor(a * m)}`)));
+    $('pegStart').disabled = have < 1;
+  }
+  $('pegAmount').addEventListener('input', renderPegSetup);
+
+  function pegMsg(t) { $('pegMsg').textContent = t; $('pegMsg').classList.toggle('hidden', !t); }
+
+  function openPeg() {
+    if (!engine?.state) return;
+    $('pegModal').classList.remove('hidden');
+    if (!run) { showPegSetup(); }
+  }
+  function showPegSetup() {
+    $('pegSetup').classList.remove('hidden');
+    $('pegPlay').classList.add('hidden');
+    pegMsg('');
+    renderPegSetup();
+  }
+  $('pegBtn').addEventListener('click', () => { sfx.unlock(); openPeg(); });
+
+  $('pegStart').addEventListener('click', async () => {
+    const s = engine?.state;
+    if (!s || run) return;
+    const amount = Math.floor(Number($('pegAmount').value));
+    if (!(amount >= 1)) return pegMsg('請輸入押注數量');
+    if (amount > s[pegCur]) return pegMsg(`${CURRENCY[pegCur]}不夠`);
+    const betId = 'b' + Math.random().toString(36).slice(2, 10);
+    $('pegStart').disabled = true;
+    pegMsg('押注中…');
+    engine.dispatch({ type: 'wager', betId, cur: pegCur, amount });
+    const ok = await new Promise((res) => {
+      let n = 0;
+      const t = setInterval(() => {
+        if (engine?.state?.bets?.[betId]) { clearInterval(t); res(true); }
+        else if (++n > 40) { clearInterval(t); res(false); }
+      }, 100);
+    });
+    $('pegStart').disabled = false;
+    if (!ok) return pegMsg('押注沒有成功，請再試一次');
+    pegMsg('');
+    run = { betId, cur: pegCur, amount, won: -1 };
+    $('pegSetup').classList.add('hidden');
+    $('pegPlay').classList.remove('hidden');
+    $('pegOverlay').classList.add('hidden');
+    peg?.destroy();
+    peg = new PegGame($('pegCanvas'), {
+      onUpdate: updatePegInfo,
+      onBattleWon: battleWon,
+      onLose: () => finishRun(0, '你被打倒了……'),
+    });
+    peg.startBattle(0);
+  });
+
+  function updatePegInfo() {
+    const now = performance.now();
+    if (now - lastInfo < 200 || !peg || !run) return;
+    lastInfo = now;
+    const nextMult = run.won >= 0 ? PAYOUT[run.won] : 0;
+    const chip = (t, style = '') => h('span', { class: 'chip', style }, t);
+    $('pegInfo').replaceChildren(
+      chip(`第 ${peg.battle + 1}/${BATTLES.length} 場${peg.battle === 3 ? '・Boss' : ''}`),
+      chip(`HP ${peg.hp}/${peg.maxHp}`, 'color:#86efac'),
+      chip(`這一發：${ORBS[peg.current]?.name || ''}`, 'color:#bdefff'),
+      chip(`牌組 ${peg.deck.length} 顆`),
+      chip(`押注 ${run.amount} ${CURRENCY[run.cur]}`, 'color:#fde047'),
+      ...(peg.tears ? [chip(`${TEARS} ×${peg.tears}`, 'color:#ffb3e1')] : []),
+      ...(peg.relics.length ? [chip(`遺物：${peg.relics.map((r) => RELICS[r].name).join('、')}`, 'color:#f5c6ff')] : []),
+      ...(nextMult ? [chip(`目前可收手 ×${nextMult}`, 'color:#fde047')] : []),
+    );
+  }
+
+  function overlay(...kids) {
+    $('pegOverlay').replaceChildren(...kids.filter(Boolean));
+    $('pegOverlay').classList.remove('hidden');
+  }
+
+  function battleWon(i) {
+    run.won = i;
+    if (i === BATTLES.length - 1) return finishRun(PAYOUT[i], '打倒了深淵大王烏賊！');
+    const mult = PAYOUT[i];
+    const orbIds = Object.keys(ORBS).filter((o) => o !== 'stone');
+    const orb = orbIds[Math.floor(Math.random() * orbIds.length)];
+    const relicIds = Object.keys(RELICS).filter((r) => !peg.relics.includes(r));
+    const relic = relicIds.length ? relicIds[Math.floor(Math.random() * relicIds.length)] : null;
+    const next = () => { $('pegOverlay').classList.add('hidden'); peg.startBattle(i + 1); };
+    const card = (title, desc, tag, fn) => h('button', { type: 'button', onclick: () => { fn(); next(); } }, h('em', {}, tag), h('b', {}, title), h('small', {}, desc));
+    overlay(
+      h('h3', {}, `第 ${i + 1} 場勝利！`),
+      h('p', { style: 'margin:0;opacity:.85' }, `現在收手可以拿回 ${Math.floor(run.amount * mult)} ${CURRENCY[run.cur]}（×${mult}），或選一個獎勵繼續挑戰。`),
+      h('div', { class: 'cards' },
+        card(ORBS[orb].name, `${ORBS[orb].desc}（${ORBS[orb].dmg}/${ORBS[orb].crit}）`, '新彈珠', () => peg.addOrb(orb)),
+        relic ? card(RELICS[relic].name, RELICS[relic].desc, '遺物', () => peg.addRelic(relic)) : null,
+        card('休息一下', '回復 20 HP', '回血', () => peg.heal(20))),
+      h('button', { class: 'primary', type: 'button', onclick: () => finishRun(mult, '見好就收！') }, `收手，帶走 ${Math.floor(run.amount * mult)} ${CURRENCY[run.cur]}`),
+    );
+  }
+
+  function finishRun(mult, title) {
+    if (!run) return;
+    const tears = peg?.tears || 0;
+    engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
+    const win = Math.floor(run.amount * mult);
+    const cur = CURRENCY[run.cur];
+    run = null;
+    overlay(
+      h('h3', {}, title),
+      h('p', { style: 'margin:0;font-size:18px' }, mult > 0 ? `帶回 ${win} ${cur}（×${mult}）` : `輸掉了押注的 ${cur}`),
+      tears ? h('p', { style: 'margin:0;font-size:18px;color:#ffb3e1' }, `撿到 ${tears} 顆${TEARS}！`) : null,
+      h('button', { class: 'primary', type: 'button', onclick: () => { peg?.destroy(); peg = null; showPegSetup(); } }, '再玩一次'),
+      h('button', { type: 'button', onclick: closePeg }, '回到水族箱'),
+    );
+  }
+
+  function closePeg() {
+    if (run) {
+      overlay(
+        h('h3', {}, '要放棄這次冒險嗎？'),
+        h('p', { style: 'margin:0' }, `放棄會輸掉押注的 ${run.amount} ${CURRENCY[run.cur]}`),
+        h('button', { class: 'primary', type: 'button', onclick: () => { finishRun(0, '放棄了冒險'); } }, '放棄'),
+        h('button', { type: 'button', onclick: () => { if (peg?.mode === 'won') battleWon(peg.battle); else $('pegOverlay').classList.add('hidden'); } }, '繼續玩'),
+      );
+      return;
+    }
+    peg?.destroy();
+    peg = null;
+    $('pegModal').classList.add('hidden');
+  }
+  $('pegClose').addEventListener('click', closePeg);
 
   // ---------------- 邀請 ----------------
   function openInvite() {
@@ -3378,6 +4404,7 @@ const { sfx } = __m_audio;
   });
 
   for (const m of document.querySelectorAll('.modal')) {
+    if (m.id === 'pegModal') { m.addEventListener('click', (e) => { if (e.target === m) closePeg(); }); continue; }
     m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); });
     for (const b of m.querySelectorAll('.closeX')) b.addEventListener('click', () => m.classList.add('hidden'));
   }

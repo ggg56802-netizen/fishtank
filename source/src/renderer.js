@@ -2,7 +2,7 @@
 // Canvas 2D 繪圖引擎：水、光線、沙地、裝飾、魚、飼料、金幣、水藻、
 // 游標、表情與特效。所有座標都是邏輯世界座標（1200×700）。
 // =========================================================
-import { WORLD, SPECIES, LIGHTS, STAGE_SCALE, STAGE_NAMES } from './constants.js';
+import { WORLD, SPECIES, LIGHTS, STAGE_SCALE, STAGE_NAMES, ACCESSORIES } from './constants.js';
 
 const { W, H, SURFACE, SAND } = WORLD;
 const TAU = Math.PI * 2;
@@ -465,6 +465,7 @@ export class Renderer {
       alive.add(f.id);
       const p = this._smooth(f.id, f.x, f.y, dt);
       this._drawFish(ctx, f, p.x, p.y, now, state.night);
+      if (f.acc && ACCESSORIES[f.acc]) this._drawAcc(ctx, f, p.x, p.y, now);
       if (f.ready) this._readyIcon(ctx, f, p.x, p.y, now);
     }
     for (const id of this.disp.keys()) if (!alive.has(id)) this.disp.delete(id);
@@ -964,6 +965,102 @@ export class Renderer {
       const y = p.y + Math.sin(now * 2.5 + d.x) * 2;
       this._dropIcon(ctx, d.k, p.x, y, now, d.x);
     }
+  }
+
+  // ---------- 飾品 ----------
+  // 每種造型的頭頂、眼睛、脖子位置（以身長 L 為單位，面向右邊）
+  _anchors(S) {
+    const A = {
+      jelly:    { hat: [0, -1.0], face: [0, -0.35], neck: [0, 0.08] },
+      seahorse: { hat: [0.1, -0.86], face: [0.15, -0.66], neck: [0.02, -0.35] },
+      crab:     { hat: [0, -0.5], face: [0, -0.58], neck: [0, -0.02] },
+      starfish: { hat: [0, -0.45], face: [0, -0.05], neck: [0, 0.22] },
+      shrimp:   { hat: [0.42, -0.45], face: [0.5, -0.22], neck: [0.2, 0.05] },
+      snail:    { hat: [-0.05, -0.8], face: [0.95, -0.15], neck: [0.6, 0.15] },
+      octopus:  { hat: [0, -1.15], face: [0, -0.4], neck: [0, -0.05] },
+      ray:      { hat: [0.4, -0.22], face: [0.42, -0.07], neck: [0.2, 0.06] },
+      turtle:   { hat: [0.85, -0.22], face: [0.92, -0.07], neck: [0.65, 0.08] },
+      shark:    { hat: [0.6, -0.42], face: [0.74, -0.07], neck: [0.4, 0.3] },
+    }[S.shape];
+    if (A) return A;
+    const rx = S.long ? 1.35 : 1;
+    const ry = S.tall ? 0.62 : S.round ? 0.85 : S.long ? 0.42 : S.shape === 'tang' ? 0.6 : 0.52;
+    return { hat: [rx * 0.45, -ry * 1.0], face: [rx * 0.55, -ry * 0.18], neck: [rx * 0.2, ry * 0.55] };
+  }
+
+  _drawAcc(ctx, f, x, y, now) {
+    const S = SPECIES[f.sp];
+    const A = ACCESSORIES[f.acc];
+    const L = S.size * STAGE_SCALE[f.stage];
+    const noFlip = ['jelly', 'crab', 'starfish', 'octopus'].includes(S.shape);
+    const dir = noFlip ? 1 : f.vx >= 0 ? 1 : -1;
+    const [ax, ay] = this._anchors(S)[A.slot];
+    const s = Math.max(0.55, L / 26);
+    ctx.save();
+    ctx.translate(x + ax * L * dir, y + ay * L);
+    ctx.scale(dir * s, s);
+    ctx.lineJoin = 'round';
+    switch (f.acc) {
+      case 'bow':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(-10, -10); ctx.lineTo(-10, 2); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(0, -4); ctx.lineTo(10, -10); ctx.lineTo(10, 2); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#d6407f'; ctx.beginPath(); ctx.arc(0, -4, 3.2, 0, TAU); ctx.fill();
+        break;
+      case 'flower':
+        for (let i = 0; i < 5; i++) {
+          const a = (i * TAU) / 5 + now * 0.3;
+          ctx.fillStyle = A.color;
+          ctx.beginPath(); ctx.arc(Math.cos(a) * 5, -6 + Math.sin(a) * 5, 4, 0, TAU); ctx.fill();
+        }
+        ctx.fillStyle = '#ffc93c'; ctx.beginPath(); ctx.arc(0, -6, 3.2, 0, TAU); ctx.fill();
+        break;
+      case 'glasses':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.ellipse(-4, 0, 6, 4.5, 0, 0, TAU); ctx.fill();
+        ctx.beginPath(); ctx.ellipse(8, 0, 5, 4.5, 0, 0, TAU); ctx.fill();
+        ctx.strokeStyle = A.color; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(-10, -1); ctx.lineTo(-16, -3); ctx.moveTo(2, -1); ctx.lineTo(3, -1); ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.45)'; ctx.fillRect(-7, -2.5, 3, 1.6);
+        break;
+      case 'necklace':
+        for (let i = 0; i < 7; i++) {
+          const a = Math.PI * (0.15 + (i / 6) * 0.7);
+          ctx.fillStyle = A.color;
+          ctx.beginPath(); ctx.arc(Math.cos(a) * 11, Math.sin(a) * 6 - 4, 2.6, 0, TAU); ctx.fill();
+        }
+        break;
+      case 'scarf':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.ellipse(0, 0, 11, 4.5, 0, 0, TAU); ctx.fill();
+        ctx.save(); ctx.translate(-6, 2); ctx.rotate(0.4 + Math.sin(now * 4) * 0.25);
+        ctx.fillRect(-3, 0, 6, 12); ctx.restore();
+        ctx.fillStyle = 'rgba(255,255,255,0.5)';
+        for (let i = -8; i <= 8; i += 4) ctx.fillRect(i, -1, 1.5, 3);
+        break;
+      case 'crown':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.moveTo(-10, 0); ctx.lineTo(-10, -12); ctx.lineTo(-5, -6); ctx.lineTo(0, -14); ctx.lineTo(5, -6); ctx.lineTo(10, -12); ctx.lineTo(10, 0); ctx.closePath(); ctx.fill();
+        ctx.fillStyle = '#ff4d6d'; ctx.beginPath(); ctx.arc(0, -4, 2.2, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#4fd1ff'; ctx.beginPath(); ctx.arc(-6, -3, 1.6, 0, TAU); ctx.arc(6, -3, 1.6, 0, TAU); ctx.fill();
+        break;
+      case 'pirate':
+        ctx.fillStyle = A.color;
+        ctx.beginPath(); ctx.moveTo(-15, 0); ctx.quadraticCurveTo(0, -24, 15, 0); ctx.quadraticCurveTo(0, -5, -15, 0); ctx.fill();
+        ctx.fillStyle = '#f5f5f5'; ctx.beginPath(); ctx.arc(0, -8, 3, 0, TAU); ctx.fill();
+        ctx.fillRect(-4, -5.5, 8, 1.4);
+        ctx.strokeStyle = '#ffd54a'; ctx.lineWidth = 1.2;
+        ctx.beginPath(); ctx.moveTo(-14, -1); ctx.quadraticCurveTo(0, -5, 14, -1); ctx.stroke();
+        break;
+      case 'halo':
+        ctx.strokeStyle = A.color; ctx.lineWidth = 3;
+        ctx.shadowColor = '#fff3a6'; ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.ellipse(0, -10 + Math.sin(now * 2) * 1.5, 11, 3.5, 0, 0, TAU); ctx.stroke();
+        break;
+      default:
+        break;
+    }
+    ctx.restore();
   }
 
   // 海洋生物可以採集時，頭上冒出發光的資源泡泡

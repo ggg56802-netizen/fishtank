@@ -1,9 +1,10 @@
 // 介面與輸入：大廳、遊戲主畫面、商店、邀請
 import { GameEngine } from './engine.js';
 import { Renderer } from './renderer.js';
-import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION } from './constants.js';
+import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS } from './constants.js';
 import { initSupabase, testSupabase, SupabaseSync } from './net.js';
 import { sfx } from './audio.js';
+import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
 
 {
   const $ = (id) => document.getElementById(id);
@@ -177,10 +178,12 @@ import { sfx } from './audio.js';
     $('pearls').textContent = s.pearls;
     $('shells').textContent = s.shells;
     $('gems').textContent = s.gems;
+    $('tears').textContent = s.tears;
     const bless = (s.blessUntil || 0) - s.t;
     $('blessChip').classList.toggle('hidden', bless <= 0);
     if (bless > 0) $('blessChip').textContent = `變異祝福 ${Math.ceil(bless / 60)} 分`;
     updateObserve();
+    if (!$('pegModal').classList.contains('hidden') && !run && !$('pegSetup').classList.contains('hidden') && document.activeElement !== $('pegAmount')) renderPegSetup();
     $('fishInfo').textContent = `魚 ${s.fish.length}/${MAX_FISH}・稀有 ${s.fish.filter((f) => f.stage === 2).length}`;
     $('waterTxt').textContent = Math.round(s.water) + '%';
     $('waterBar').style.width = s.water + '%';
@@ -191,7 +194,7 @@ import { sfx } from './audio.js';
     if (b) b.textContent = s.premium;
     $('nightBtn').textContent = s.night ? '切換白天' : '開夜燈';
     $('game').classList.toggle('night', s.night);
-    const key = [s.coins, s.pearls, s.shells, s.gems, s.premium, s.fish.length, s.light, s.ownedLights.join()].join('|');
+    const key = [s.coins, s.pearls, s.shells, s.gems, s.tears, JSON.stringify(s.accessories), s.premium, s.fish.length, s.light, s.ownedLights.join()].join('|');
     if (key !== shopKey && !$('shop').classList.contains('hidden')) renderShop();
     shopKey = key;
   }
@@ -238,6 +241,9 @@ import { sfx } from './audio.js';
     clearInterval(hudTimer);
     stopCanvas?.();
     closeObserve();
+    if (run) finishRun(0, '離開房間');
+    peg?.destroy(); peg = null;
+    $('pegModal').classList.add('hidden');
     const eng = engine;
     engine = null;
     if (eng) eng.stop();
@@ -284,6 +290,16 @@ import { sfx } from './audio.js';
       hv.classList.remove('hidden');
       $('obsHarvestText').textContent = f.ready ? `可以採集了：${names[f.ready.k]} ×${f.ready.v}` : '還在準備中，等牠頭上冒出泡泡';
       $('obsHarvestBtn').disabled = !f.ready;
+    }
+    {
+      const st = engine.state;
+      const owned = Object.entries(st.accessories || {}).filter(([id, n]) => n > 0 && ACCESSORIES[id]);
+      const kids = [h('span', { class: 'lbl2' }, f.acc && ACCESSORIES[f.acc] ? `飾品：${ACCESSORIES[f.acc].name}` : '飾品：沒有戴')];
+      if (f.acc) kids.push(h('button', { type: 'button', onclick: () => engine.dispatch({ type: 'unequip', id: f.id }) }, '取下'));
+      for (const [id, n] of owned) kids.push(h('button', { type: 'button', class: 'primary', onclick: () => engine.dispatch({ type: 'equip', id: f.id, acc: id }) }, `戴上${ACCESSORIES[id].name}${n > 1 ? ` ×${n}` : ''}`));
+      if (!f.acc && !owned.length) kids.push(h('span', { style: 'opacity:.6' }, '到「飾品店」用人魚之淚購買'));
+      const key = JSON.stringify([f.id, f.acc, owned]);
+      if ($('obsAcc').dataset.key !== key) { $('obsAcc').dataset.key = key; $('obsAcc').replaceChildren(...kids); }
     }
     $('obsBars').replaceChildren(
       bar('飽食', f.full, '#ffb347'),
@@ -400,7 +416,10 @@ import { sfx } from './audio.js';
 
   window.addEventListener('keydown', (e) => {
     if (e.target instanceof HTMLInputElement) return;
-    if (e.key === 'Escape') { $('shop').classList.add('hidden'); $('invite').classList.add('hidden'); closeObserve(); return; }
+    if (e.key === 'Escape') {
+      if (!$('pegModal').classList.contains('hidden')) { closePeg(); return; }
+      $('shop').classList.add('hidden'); $('invite').classList.add('hidden'); closeObserve(); return;
+    }
     if (!engine) return;
     const t = TOOLS.find((x) => x.key === e.key);
     if (t) { tool = t.id; renderTools(); }
@@ -414,7 +433,7 @@ import { sfx } from './audio.js';
 
   // ---------------- 商店 ----------------
   let shopTab = 'fish';
-  const TABS = [['fish', '魚類'], ['sea', '海洋生物'], ['decor', '佈置'], ['items', '道具'], ['light', '燈光']];
+  const TABS = [['fish', '魚類'], ['sea', '海洋生物'], ['decor', '佈置'], ['items', '道具'], ['light', '燈光'], ['acc', '人魚飾品店']];
   const buy = (kind, id) => engine?.dispatch({ type: 'buy', kind, id });
 
   function row({ icon, title, sub, label, can, onclick }) {
@@ -435,7 +454,8 @@ import { sfx } from './audio.js';
     const s = engine?.state;
     if (!s) return;
     $('shopCoins').textContent = s.coins;
-    $('shopPearls').textContent = `${s.pearls}・貝殼 ${s.shells}・海晶石 ${s.gems}`;
+    document.querySelector('#shop h2').textContent = shopTab === 'acc' ? '人魚飾品店' : '共同商店';
+    $('shopPearls').textContent = `${s.pearls}・貝殼 ${s.shells}・海晶石 ${s.gems}・${TEARS} ${s.tears}`;
     $('shopTabs').replaceChildren(...TABS.map(([id, label]) =>
       h('button', { role: 'tab', 'aria-selected': String(shopTab === id), onclick: () => { shopTab = id; renderShop(); } }, label)));
     let items = [];
@@ -470,6 +490,16 @@ import { sfx } from './audio.js';
           label: `使用 ${BLESS.gems} 海晶石`, can: s.gems >= BLESS.gems, onclick: () => buy('bless', 'bless'),
         }),
       ];
+    } else if (shopTab === 'acc') {
+      const slotName = { hat: '戴在頭上', face: '戴在臉上', neck: '戴在脖子' };
+      items = [
+        h('li', { class: 'grp' }, `用「${TEARS}」購買，只能從彈珠冒險取得（目前 ${s.tears} 顆）。買來的飾品可以在觀察面板幫生物戴上。`),
+        ...Object.entries(ACCESSORIES).map(([id, A]) => row({
+          icon: h('span', { class: 'ic', style: `background:${A.color};box-shadow:inset 0 0 0 3px rgba(255,255,255,.35);border-radius:50%` }),
+          title: A.name, sub: `${slotName[A.slot]}・已擁有 ${s.accessories[id] || 0} 個（不含戴著的）`,
+          label: `購買 ${A.cost} ${TEARS}`, can: s.tears >= A.cost, onclick: () => buy('acc', id),
+        })),
+      ];
     } else {
       items = Object.entries(LIGHTS).map(([id, L]) => {
         const owned = s.ownedLights.includes(id);
@@ -486,7 +516,156 @@ import { sfx } from './audio.js';
     $('shopItems').replaceChildren(...items);
   }
 
-  $('shopBtn').addEventListener('click', () => { renderShop(); $('shop').classList.remove('hidden'); });
+  $('shopBtn').addEventListener('click', () => { if (shopTab === 'acc') shopTab = 'fish'; renderShop(); $('shop').classList.remove('hidden'); });
+  $('accBtn').addEventListener('click', () => { shopTab = 'acc'; renderShop(); $('shop').classList.remove('hidden'); });
+
+  // ---------------- 深海彈珠冒險 ----------------
+  let peg = null;        // PegGame
+  let run = null;        // { betId, cur, amount, won }
+  let pegCur = 'coins';
+  let lastInfo = 0;
+
+  function renderPegSetup() {
+    const s = engine?.state;
+    if (!s) return;
+    $('pegCurs').replaceChildren(...Object.entries(CURRENCY).map(([id, label]) =>
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(pegCur === id), onclick: () => { pegCur = id; renderPegSetup(); } },
+        `${label} ${s[id]}`)));
+    const have = s[pegCur];
+    $('pegHave').textContent = `目前有 ${have} ${CURRENCY[pegCur]}`;
+    const amt = $('pegAmount');
+    amt.max = String(have);
+    if (!amt.value || Number(amt.value) > have) amt.value = String(Math.max(1, Math.min(have, pegCur === 'coins' ? 50 : 3)));
+    const a = Math.max(0, Math.floor(Number(amt.value) || 0));
+    $('pegPay').replaceChildren(...PAYOUT.map((m, i) =>
+      h('span', {}, i === 3 ? '打倒 Boss' : `贏第 ${i + 1} 場`, h('b', {}, `×${m}`), `${Math.floor(a * m)}`)));
+    $('pegStart').disabled = have < 1;
+  }
+  $('pegAmount').addEventListener('input', renderPegSetup);
+
+  function pegMsg(t) { $('pegMsg').textContent = t; $('pegMsg').classList.toggle('hidden', !t); }
+
+  function openPeg() {
+    if (!engine?.state) return;
+    $('pegModal').classList.remove('hidden');
+    if (!run) { showPegSetup(); }
+  }
+  function showPegSetup() {
+    $('pegSetup').classList.remove('hidden');
+    $('pegPlay').classList.add('hidden');
+    pegMsg('');
+    renderPegSetup();
+  }
+  $('pegBtn').addEventListener('click', () => { sfx.unlock(); openPeg(); });
+
+  $('pegStart').addEventListener('click', async () => {
+    const s = engine?.state;
+    if (!s || run) return;
+    const amount = Math.floor(Number($('pegAmount').value));
+    if (!(amount >= 1)) return pegMsg('請輸入押注數量');
+    if (amount > s[pegCur]) return pegMsg(`${CURRENCY[pegCur]}不夠`);
+    const betId = 'b' + Math.random().toString(36).slice(2, 10);
+    $('pegStart').disabled = true;
+    pegMsg('押注中…');
+    engine.dispatch({ type: 'wager', betId, cur: pegCur, amount });
+    const ok = await new Promise((res) => {
+      let n = 0;
+      const t = setInterval(() => {
+        if (engine?.state?.bets?.[betId]) { clearInterval(t); res(true); }
+        else if (++n > 40) { clearInterval(t); res(false); }
+      }, 100);
+    });
+    $('pegStart').disabled = false;
+    if (!ok) return pegMsg('押注沒有成功，請再試一次');
+    pegMsg('');
+    run = { betId, cur: pegCur, amount, won: -1 };
+    $('pegSetup').classList.add('hidden');
+    $('pegPlay').classList.remove('hidden');
+    $('pegOverlay').classList.add('hidden');
+    peg?.destroy();
+    peg = new PegGame($('pegCanvas'), {
+      onUpdate: updatePegInfo,
+      onBattleWon: battleWon,
+      onLose: () => finishRun(0, '你被打倒了……'),
+    });
+    peg.startBattle(0);
+  });
+
+  function updatePegInfo() {
+    const now = performance.now();
+    if (now - lastInfo < 200 || !peg || !run) return;
+    lastInfo = now;
+    const nextMult = run.won >= 0 ? PAYOUT[run.won] : 0;
+    const chip = (t, style = '') => h('span', { class: 'chip', style }, t);
+    $('pegInfo').replaceChildren(
+      chip(`第 ${peg.battle + 1}/${BATTLES.length} 場${peg.battle === 3 ? '・Boss' : ''}`),
+      chip(`HP ${peg.hp}/${peg.maxHp}`, 'color:#86efac'),
+      chip(`這一發：${ORBS[peg.current]?.name || ''}`, 'color:#bdefff'),
+      chip(`牌組 ${peg.deck.length} 顆`),
+      chip(`押注 ${run.amount} ${CURRENCY[run.cur]}`, 'color:#fde047'),
+      ...(peg.tears ? [chip(`${TEARS} ×${peg.tears}`, 'color:#ffb3e1')] : []),
+      ...(peg.relics.length ? [chip(`遺物：${peg.relics.map((r) => RELICS[r].name).join('、')}`, 'color:#f5c6ff')] : []),
+      ...(nextMult ? [chip(`目前可收手 ×${nextMult}`, 'color:#fde047')] : []),
+    );
+  }
+
+  function overlay(...kids) {
+    $('pegOverlay').replaceChildren(...kids.filter(Boolean));
+    $('pegOverlay').classList.remove('hidden');
+  }
+
+  function battleWon(i) {
+    run.won = i;
+    if (i === BATTLES.length - 1) return finishRun(PAYOUT[i], '打倒了深淵大王烏賊！');
+    const mult = PAYOUT[i];
+    const orbIds = Object.keys(ORBS).filter((o) => o !== 'stone');
+    const orb = orbIds[Math.floor(Math.random() * orbIds.length)];
+    const relicIds = Object.keys(RELICS).filter((r) => !peg.relics.includes(r));
+    const relic = relicIds.length ? relicIds[Math.floor(Math.random() * relicIds.length)] : null;
+    const next = () => { $('pegOverlay').classList.add('hidden'); peg.startBattle(i + 1); };
+    const card = (title, desc, tag, fn) => h('button', { type: 'button', onclick: () => { fn(); next(); } }, h('em', {}, tag), h('b', {}, title), h('small', {}, desc));
+    overlay(
+      h('h3', {}, `第 ${i + 1} 場勝利！`),
+      h('p', { style: 'margin:0;opacity:.85' }, `現在收手可以拿回 ${Math.floor(run.amount * mult)} ${CURRENCY[run.cur]}（×${mult}），或選一個獎勵繼續挑戰。`),
+      h('div', { class: 'cards' },
+        card(ORBS[orb].name, `${ORBS[orb].desc}（${ORBS[orb].dmg}/${ORBS[orb].crit}）`, '新彈珠', () => peg.addOrb(orb)),
+        relic ? card(RELICS[relic].name, RELICS[relic].desc, '遺物', () => peg.addRelic(relic)) : null,
+        card('休息一下', '回復 20 HP', '回血', () => peg.heal(20))),
+      h('button', { class: 'primary', type: 'button', onclick: () => finishRun(mult, '見好就收！') }, `收手，帶走 ${Math.floor(run.amount * mult)} ${CURRENCY[run.cur]}`),
+    );
+  }
+
+  function finishRun(mult, title) {
+    if (!run) return;
+    const tears = peg?.tears || 0;
+    engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
+    const win = Math.floor(run.amount * mult);
+    const cur = CURRENCY[run.cur];
+    run = null;
+    overlay(
+      h('h3', {}, title),
+      h('p', { style: 'margin:0;font-size:18px' }, mult > 0 ? `帶回 ${win} ${cur}（×${mult}）` : `輸掉了押注的 ${cur}`),
+      tears ? h('p', { style: 'margin:0;font-size:18px;color:#ffb3e1' }, `撿到 ${tears} 顆${TEARS}！`) : null,
+      h('button', { class: 'primary', type: 'button', onclick: () => { peg?.destroy(); peg = null; showPegSetup(); } }, '再玩一次'),
+      h('button', { type: 'button', onclick: closePeg }, '回到水族箱'),
+    );
+  }
+
+  function closePeg() {
+    if (run) {
+      overlay(
+        h('h3', {}, '要放棄這次冒險嗎？'),
+        h('p', { style: 'margin:0' }, `放棄會輸掉押注的 ${run.amount} ${CURRENCY[run.cur]}`),
+        h('button', { class: 'primary', type: 'button', onclick: () => { finishRun(0, '放棄了冒險'); } }, '放棄'),
+        h('button', { type: 'button', onclick: () => { if (peg?.mode === 'won') battleWon(peg.battle); else $('pegOverlay').classList.add('hidden'); } }, '繼續玩'),
+      );
+      return;
+    }
+    peg?.destroy();
+    peg = null;
+    $('pegModal').classList.add('hidden');
+  }
+  $('pegClose').addEventListener('click', closePeg);
 
   // ---------------- 邀請 ----------------
   function openInvite() {
@@ -508,6 +687,7 @@ import { sfx } from './audio.js';
   });
 
   for (const m of document.querySelectorAll('.modal')) {
+    if (m.id === 'pegModal') { m.addEventListener('click', (e) => { if (e.target === m) closePeg(); }); continue; }
     m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); });
     for (const b of m.querySelectorAll('.closeX')) b.addEventListener('click', () => m.classList.add('hidden'));
   }

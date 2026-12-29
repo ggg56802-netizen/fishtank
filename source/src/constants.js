@@ -1,5 +1,5 @@
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-export const VERSION = '2026.12.29-6';
+export const VERSION = '2026.12.29-7';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 export const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
@@ -52,6 +52,19 @@ export const DECOR = {
 
 // 資源
 export const CURRENCY = { coins: '金幣', pearls: '珍珠', shells: '貝殼', gems: '海晶石' };
+// 人魚之淚：只能從彈珠冒險取得，用來買飾品
+export const TEARS = '人魚之淚';
+// 飾品：slot 決定戴的位置（hat 頭頂、face 臉上、neck 脖子）
+export const ACCESSORIES = {
+  bow:      { name: '蝴蝶結',   cost: 1, slot: 'hat',  color: '#ff6fa8' },
+  flower:   { name: '花朵髮飾', cost: 1, slot: 'hat',  color: '#ffd1e8' },
+  glasses:  { name: '墨鏡',     cost: 2, slot: 'face', color: '#1b1b24' },
+  necklace: { name: '珍珠項鍊', cost: 2, slot: 'neck', color: '#fff6fb' },
+  scarf:    { name: '針織圍巾', cost: 2, slot: 'neck', color: '#e53935' },
+  crown:    { name: '小皇冠',   cost: 3, slot: 'hat',  color: '#ffd54a' },
+  pirate:   { name: '海盜帽',   cost: 3, slot: 'hat',  color: '#26232b' },
+  halo:     { name: '天使光環', cost: 4, slot: 'hat',  color: '#fff3a6' },
+};
 export const TRADE = { shells: 10, coins: 40 };          // 貝殼換金幣
 export const BLESS = { gems: 3, seconds: 600 };         // 變異祝福：10 分鐘內變異機率加倍
 

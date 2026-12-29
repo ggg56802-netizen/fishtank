@@ -4,7 +4,7 @@
 // 其他玩家收到廣播的狀態快照後只做 kinematic() 外插，避免雙方算出不同結果。
 // =========================================================
 import {
-  WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS,
+  WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS, ACCESSORIES,
   MAX_FISH, MAX_ALGAE, MAX_DROPS, MAX_FOOD, MAX_DECOR, FISH_NAMES,
 } from './constants.js';
 
@@ -50,6 +50,9 @@ export function createInitialState() {
     shells: 0,
     gems: 0,
     blessUntil: 0,
+    bets: {},
+    tears: 0,
+    accessories: {},
     decor: [
       { id: uid(), type: 'kelp', x: 170, s: 1 },
       { id: uid(), type: 'rock', x: 930, s: 1.1 },
@@ -83,6 +86,9 @@ export function normalizeState(s) {
   out.stats = { ...base.stats, ...(s.stats || {}) };
   out.feedLog = out.feedLog || {};
   out.scrubLog = out.scrubLog || {};
+  if (!out.bets || typeof out.bets !== 'object') out.bets = {};
+  if (!out.accessories || typeof out.accessories !== 'object') out.accessories = {};
+  out.tears = Number(out.tears) || 0;
   return out;
 }
 
@@ -503,6 +509,55 @@ export function applyAction(state, a, events = []) {
     case 'light':
       if (state.ownedLights.includes(a.id)) state.light = a.id;
       break;
+    case 'wager': {
+      // 深海彈珠冒險：押注（從共享資源扣除）
+      const amount = Math.floor(Number(a.amount));
+      const cur = a.cur;
+      if (!CURRENCY[cur] || !(amount >= 1) || typeof a.betId !== 'string' || state.bets[a.betId]) break;
+      if (Object.keys(state.bets).length >= 20) break;
+      if (state[cur] < amount) {
+        events.push({ type: 'toast', text: `${CURRENCY[cur]}不夠，無法押注`, to: a.pid });
+        break;
+      }
+      state[cur] -= amount;
+      state.bets[a.betId] = { pid: a.pid, cur, amount, t: state.t };
+      events.push({ type: 'toast', text: `${a.name || '玩家'} 押了 ${amount} ${CURRENCY[cur]}，挑戰深海彈珠冒險！`, tone: 'info' });
+      break;
+    }
+    case 'payout': {
+      const bet = state.bets[a.betId];
+      if (!bet || bet.pid !== a.pid) break;
+      const mult = [0, 1.2, 1.6, 2.2, 3].includes(a.mult) ? a.mult : 0;
+      delete state.bets[a.betId];
+      const win = Math.floor(bet.amount * mult);
+      state[bet.cur] += win;
+      const tears = Math.max(0, Math.min(6, Math.floor(Number(a.tears) || 0)));
+      state.tears += tears;
+      events.push({
+        type: 'toast',
+        text: (win > 0
+          ? `${a.name || '玩家'} 從彈珠冒險帶回 ${win} ${CURRENCY[bet.cur]}（×${mult}）`
+          : `${a.name || '玩家'} 在彈珠冒險中落敗，輸掉了 ${bet.amount} ${CURRENCY[bet.cur]}`) + (tears ? `，還撿到 ${tears} 顆人魚之淚` : ''),
+        tone: win > bet.amount ? 'rare' : 'info',
+      });
+      break;
+    }
+    case 'equip': {
+      const f = state.fish.find((x) => x.id === a.id);
+      if (!f || !ACCESSORIES[a.acc] || !(state.accessories[a.acc] > 0)) break;
+      if (f.acc) state.accessories[f.acc] = (state.accessories[f.acc] || 0) + 1;
+      state.accessories[a.acc] -= 1;
+      f.acc = a.acc;
+      events.push({ type: 'toast', text: `${a.name || '玩家'} 幫 ${f.name} 戴上了${ACCESSORIES[a.acc].name}`, tone: 'good' });
+      break;
+    }
+    case 'unequip': {
+      const f = state.fish.find((x) => x.id === a.id);
+      if (!f || !f.acc) break;
+      state.accessories[f.acc] = (state.accessories[f.acc] || 0) + 1;
+      f.acc = null;
+      break;
+    }
     case 'harvest': {
       const f = state.fish.find((x) => x.id === a.id);
       if (!f || !f.ready) break;
@@ -558,6 +613,13 @@ function buy(state, a, events) {
     state.coins -= PREMIUM_PACK.cost;
     state.premium += PREMIUM_PACK.amount;
     events.push({ type: 'toast', text: `${who} 補了高級飼料`, tone: 'good' });
+  } else if (a.kind === 'acc') {
+    const A = ACCESSORIES[a.id];
+    if (!A) return;
+    if (state.tears < A.cost) return fail('人魚之淚不夠喔');
+    state.tears -= A.cost;
+    state.accessories[a.id] = (state.accessories[a.id] || 0) + 1;
+    events.push({ type: 'toast', text: `${who} 在人魚飾品店買了${A.name}`, tone: 'rare' });
   } else if (a.kind === 'trade') {
     // 貝殼換金幣
     if (state.shells < TRADE.shells) return fail('貝殼不夠喔');
