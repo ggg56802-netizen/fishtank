@@ -458,6 +458,25 @@ export class PegGame extends PegDraw {
       const spd = Math.hypot(b.vx, b.vy);
       if (spd > 1150) { b.vx *= 1150 / spd; b.vy *= 1150 / spd; }
       if (spd < 25) { b.still += dt; if (b.still > 1.2) { b.vx += rnd(-140, 140); b.vy -= 80; b.still = 0; } } else b.still = 0;
+      // 卡住偵測：一段時間沒有往下掉，就把彈珠附近已經碰過的釘子清掉（傷害已經算進去了）
+      if (b.best == null || b.y > b.best + 12) { b.best = b.y; b.prog = 0; }
+      else if (spd < 320) {
+        b.prog = (b.prog || 0) + dt;
+        if (b.prog > 0.9) {
+          const reach = b.r + (b.prog > 2.2 ? 34 : 24);
+          let cleared = 0;
+          for (const p of this.pegs) {
+            if (p.gone || p.type === 'b') continue;
+            if ((p.hit || b.prog > 2.2) && Math.hypot(p.x - b.x, p.y - b.y) < reach + p.r) {
+              if (!p.hit) this._hitPeg(p, b);
+              p.gone = true; cleared++;
+              this._burst(p.x, p.y, '#8fd3ff', 4);
+            }
+          }
+          if (cleared) { b.best = b.y; b.prog = 0; b.vy = Math.max(b.vy, 60); }
+          else if (b.prog > 3) { b.prog = 0; b.best = b.y; b.vx += rnd(-260, 260); b.vy = 120; }
+        }
+      }
     }
     this.balls = this.balls.filter((b) => b.y < BH + 20);
   }
@@ -862,7 +881,7 @@ export class PegGame extends PegDraw {
       const steps = Math.ceil(dt / (1 / 240));
       for (let i = 0; i < steps; i++) this._physics(dt / steps);
       this.shot.t += dt;
-      if (!this.balls.length || this.shot.t > 15) this._endShot();
+      if (!this.balls.length || this.shot.t > 12) this._endShot();
     } else if (this.mode === 'resolve') {
       this.timer += dt;
       if (this.timer > 0.3 && !this.pending.done) { this.pending.done = true; this._applyDamage(); }

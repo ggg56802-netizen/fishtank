@@ -1,5 +1,5 @@
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-export const VERSION = '2026.12.29-11';
+export const VERSION = '2026.12.29-12';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 export const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
