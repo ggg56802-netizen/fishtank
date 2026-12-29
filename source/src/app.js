@@ -1,0 +1,495 @@
+// 介面與輸入：大廳、遊戲主畫面、商店、邀請
+import { GameEngine } from './engine.js';
+import { Renderer } from './renderer.js';
+import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES } from './constants.js';
+import { initSupabase, testSupabase, SupabaseSync } from './net.js';
+import { sfx } from './audio.js';
+
+{
+  const $ = (id) => document.getElementById(id);
+  const h = (tag, attrs = {}, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k === 'style') el.style.cssText = v;
+      else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else if (v !== false && v != null) el.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of kids.flat()) if (c != null) el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    return el;
+  };
+
+  // ---------------- 玩家資料 ----------------
+  const ALPHA = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  const newCode = () => Array.from(crypto.getRandomValues(new Uint32Array(6)), (n) => ALPHA[n % ALPHA.length]).join('');
+  const store = {
+    get(k) { try { return localStorage.getItem(k); } catch { return null; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
+  };
+  let saved = {};
+  try { saved = JSON.parse(store.get('aq_profile') || '{}'); } catch { /* ignore */ }
+  const profile = {
+    pid: 'p' + Math.random().toString(36).slice(2, 10),
+    name: typeof saved.name === 'string' ? saved.name : '',
+    color: PLAYER_COLORS.some((c) => c.hex === saved.color) ? saved.color : PLAYER_COLORS[0].hex,
+  };
+
+  // ---------------- 大廳 ----------------
+  const nick = $('nick');
+  const joinCode = $('joinCode');
+  nick.value = profile.name;
+  const params = new URLSearchParams(location.search);
+  const urlCode = cleanCode(params.get('room'));
+  if (urlCode.length === 6) joinCode.value = urlCode;
+
+  // ---------------- Supabase 設定（存在本機，並跟著邀請連結傳給朋友） ----------------
+  const enc = (o) => btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const dec = (t) => JSON.parse(decodeURIComponent(escape(atob(t.replace(/-/g, '+').replace(/_/g, '/')))));
+  const validCfg = (c) => c && typeof c.u === 'string' && /^https:\/\/[a-z0-9-]+\.supabase\.co\/?$/i.test(c.u) && typeof c.k === 'string' && c.k.length > 20;
+  let cfg = null;
+  try { const c = params.get('c') && dec(params.get('c')); if (validCfg(c)) { cfg = c; store.set('aq_cfg', JSON.stringify(c)); } } catch { /* ignore */ }
+  if (!cfg) { try { const c = JSON.parse(store.get('aq_cfg') || 'null'); if (validCfg(c)) cfg = c; } catch { /* ignore */ } }
+
+  function showSetup(on) {
+    $('setup').classList.toggle('hidden', !on);
+    $('lobbyCard').classList.toggle('hidden', on);
+    if (on && cfg) { $('cfgUrl').value = cfg.u; $('cfgKey').value = cfg.k; }
+  }
+  showSetup(!cfg);
+  if (cfg) initSupabase(cfg.u, cfg.k);
+  $('editCfg').addEventListener('click', () => showSetup(true));
+  $('copySql').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('sqlText').textContent); $('copySql').textContent = '已複製'; }
+    catch { $('copySql').textContent = '請手動選取上面的文字'; }
+  });
+  $('setupForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const c = { u: $('cfgUrl').value.trim().replace(/\/+$/, ''), k: $('cfgKey').value.trim() };
+    const out = $('setupMsg');
+    out.classList.remove('hidden');
+    if (!validCfg(c)) { out.textContent = '網址應該長得像 https://xxxx.supabase.co，金鑰是一長串英數字'; return; }
+    out.textContent = '測試連線中…';
+    try {
+      await testSupabase(c.u, c.k);
+    } catch (err) {
+      out.textContent = '連不上：' + err.message + '。請確認網址、金鑰正確，並已執行第 2 步的 SQL。';
+      return;
+    }
+    cfg = c;
+    store.set('aq_cfg', JSON.stringify(c));
+    initSupabase(c.u, c.k);
+    out.classList.add('hidden');
+    showSetup(false);
+  });
+
+  const renderColors = () => {
+    $('colors').replaceChildren(...PLAYER_COLORS.map((c) =>
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': String(profile.color === c.hex),
+        onclick: () => { profile.color = c.hex; renderColors(); },
+      }, h('span', { style: `background:${c.hex}` }), c.name)));
+  };
+  renderColors();
+
+  const lobbyMsg = (t) => { $('lobbyMsg').textContent = t; $('lobbyMsg').classList.toggle('hidden', !t); };
+  joinCode.addEventListener('input', () => { joinCode.value = cleanCode(joinCode.value); });
+
+  const ready = () => {
+    if (!cfg) { showSetup(true); return false; }
+    profile.name = nick.value.trim().slice(0, 12);
+    if (!profile.name) { lobbyMsg('先取個暱稱吧'); nick.focus(); return false; }
+    store.set('aq_profile', JSON.stringify({ name: profile.name, color: profile.color }));
+    return true;
+  };
+  $('createBtn').addEventListener('click', () => { sfx.unlock(); if (ready()) enterRoom(newCode(), true); });
+  $('joinForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    sfx.unlock();
+    if (!ready()) return;
+    const c = cleanCode(joinCode.value);
+    if (c.length !== 6) return lobbyMsg('房間代碼是 6 碼英數字');
+    enterRoom(c, false);
+  });
+
+
+  // ---------------- 遊戲 ----------------
+  const TOOLS = [
+    { id: 'feed', label: '餵食', key: '1' },
+    { id: 'premium', label: '高級飼料', key: '2' },
+    { id: 'tap', label: '敲玻璃', key: '3' },
+    { id: 'scrub', label: '清潔刷', key: '4' },
+  ];
+  let engine = null;
+  let renderer = null;
+  let tool = 'feed';
+  let raf = 0;
+  let hudTimer = 0;
+  let code = '';
+
+  function toast(text, tone = 'info') {
+    const el = h('div', { class: `toast ${tone}` }, text);
+    const box = $('toasts');
+    box.append(el);
+    while (box.children.length > 4) box.firstChild.remove();
+    setTimeout(() => el.remove(), 4200);
+  }
+
+  function renderTools() {
+    $('tools').replaceChildren(...TOOLS.map((t) =>
+      h('button', {
+        type: 'button', role: 'radio', 'aria-checked': String(tool === t.id), title: `快捷鍵 ${t.key}`,
+        onclick: () => { sfx.unlock(); tool = t.id; renderTools(); },
+      }, t.label, t.id === 'premium' ? h('span', { class: 'badge', id: 'premiumBadge' }, engine?.state?.premium ?? '') : null)));
+  }
+
+  $('emojis').replaceChildren(...EMOJIS.map((e) =>
+    h('button', { type: 'button', title: e.label, 'aria-label': e.label, onclick: () => { sfx.unlock(); engine?.sendEmoji(e.char); } }, e.char)));
+
+  function renderPlayers(players) {
+    $('players').replaceChildren(...players.map((p) =>
+      h('span', { class: 'chip', style: `box-shadow:inset 0 0 0 2px ${p.color}` },
+        h('span', { class: 'dot', style: `background:${p.color}` }),
+        p.name + (p.pid === profile.pid ? '（你）' : ''))),
+      ...(players.length < 2 && engine?.sync.online
+        ? [h('button', { class: 'primary', style: 'min-height:32px;padding:4px 12px;font-size:14px', onclick: openInvite }, '邀請朋友')]
+        : []));
+  }
+
+  function setStatus(s) {
+    const online = engine?.sync.online;
+    const ok = s === 'connected';
+    $('statusDot').style.background = ok ? '#34d399' : '#facc15';
+    $('statusText').textContent = ok ? (online ? '已連線' : '單機模式') : s === 'error' ? '連線中斷，重試中' : '連線中';
+  }
+
+  function hud() {
+    const s = engine?.state;
+    if (!s) return;
+    $('coins').textContent = s.coins;
+    $('pearls').textContent = s.pearls;
+    $('shells').textContent = s.shells;
+    $('gems').textContent = s.gems;
+    const bless = (s.blessUntil || 0) - s.t;
+    $('blessChip').classList.toggle('hidden', bless <= 0);
+    if (bless > 0) $('blessChip').textContent = `變異祝福 ${Math.ceil(bless / 60)} 分`;
+    updateObserve();
+    $('fishInfo').textContent = `魚 ${s.fish.length}/${MAX_FISH}・稀有 ${s.fish.filter((f) => f.stage === 2).length}`;
+    $('waterTxt').textContent = Math.round(s.water) + '%';
+    $('waterBar').style.width = s.water + '%';
+    $('waterBar').style.background = s.water > 70 ? '#4fd1ff' : s.water > 40 ? '#facc15' : '#ff6b6b';
+    $('harmTxt').textContent = Math.round(s.harmony) + '%';
+    $('harmBar').style.width = s.harmony + '%';
+    const b = $('premiumBadge');
+    if (b) b.textContent = s.premium;
+    $('nightBtn').textContent = s.night ? '切換白天' : '開夜燈';
+    $('game').classList.toggle('night', s.night);
+    const key = [s.coins, s.pearls, s.shells, s.gems, s.premium, s.fish.length, s.light, s.ownedLights.join()].join('|');
+    if (key !== shopKey && !$('shop').classList.contains('hidden')) renderShop();
+    shopKey = key;
+  }
+  let shopKey = '';
+
+  async function enterRoom(c, create) {
+    code = c;
+    try { history.replaceState(null, '', location.pathname + '?room=' + c); } catch { /* ignore */ }
+    $('lobby').classList.add('hidden');
+    $('game').classList.remove('hidden');
+    $('roomCode').textContent = c;
+    $('loading').classList.remove('hidden');
+    lobbyMsg('');
+    tool = 'feed';
+    renderTools();
+    setStatus('connecting');
+
+    const sync = new SupabaseSync(c, profile);
+    engine = new GameEngine(sync, profile);
+    const eng = engine;
+    eng.subscribe((m) => {
+      if (eng !== engine) return;
+      if (m.type === 'toast') toast(m.text, m.tone);
+      else if (m.type === 'players') renderPlayers(m.players);
+      else if (m.type === 'status') setStatus(m.status);
+    });
+    try {
+      await eng.start({ create });
+    } catch (err) {
+      if (eng !== engine) return;
+      leaveRoom(err.message || '連線失敗');
+      return;
+    }
+    if (eng !== engine) return;
+    $('loading').classList.add('hidden');
+    startCanvas();
+    hud();
+    hudTimer = setInterval(hud, 250);
+    if (create) openInvite();
+  }
+
+  async function leaveRoom(msg = '') {
+    cancelAnimationFrame(raf);
+    clearInterval(hudTimer);
+    stopCanvas?.();
+    closeObserve();
+    const eng = engine;
+    engine = null;
+    if (eng) eng.stop();
+    $('players').replaceChildren();
+    $('toasts').replaceChildren();
+    $('game').classList.add('hidden');
+    $('lobby').classList.remove('hidden');
+    $('shop').classList.add('hidden');
+    $('invite').classList.add('hidden');
+    try { history.replaceState(null, '', location.pathname); } catch { /* ignore */ }
+    joinCode.value = msg ? '' : code;
+    lobbyMsg(msg);
+  }
+  $('leaveBtn').addEventListener('click', () => leaveRoom(''));
+
+  // ---------------- 觀察與取名 ----------------
+  let focus = null;
+  function openObserve(id) {
+    focus = id;
+    $('observe').classList.remove('hidden');
+    $('renameInput').value = '';
+    updateObserve();
+  }
+  function closeObserve() {
+    focus = null;
+    $('observe').classList.add('hidden');
+  }
+  function bar(label, v, color) {
+    return h('div', {}, h('span', {}, label),
+      h('span', { class: 'bar' }, h('i', { style: `width:${Math.round(v)}%;background:${color}` })),
+      h('span', {}, Math.round(v) + '%'));
+  }
+  function updateObserve() {
+    if (!focus) return;
+    const f = engine?.state?.fish.find((x) => x.id === focus);
+    if (!f) { closeObserve(); return; }
+    const S = SPECIES[f.sp];
+    $('obsName').textContent = f.name;
+    $('obsKind').textContent = `${S.name}・${STAGE_NAMES[f.stage]}`;
+    $('obsDesc').textContent = S.desc || (S.school ? '喜歡成群結隊地游' : '喜歡自己慢慢游');
+    $('obsBars').replaceChildren(
+      bar('飽食', f.full, '#ffb347'),
+      bar('心情', f.mood, '#ff7aa8'),
+      bar('成長', f.stage === 2 ? 100 : f.growth * 100, '#5fe0a0'));
+  }
+  $('obsClose').addEventListener('click', closeObserve);
+  $('renameForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const label = $('renameInput').value.trim().slice(0, 8);
+    if (!label || !focus) return;
+    engine?.dispatch({ type: 'rename', id: focus, label });
+    $('renameInput').value = '';
+    $('renameInput').blur();
+  });
+
+  // ---------------- Canvas 與輸入 ----------------
+  let stopCanvas = null;
+  const TOOL_LABEL = { feed: '餵食', premium: '高級飼料', tap: '敲玻璃', scrub: '清潔刷' };
+
+  function startCanvas() {
+    const canvas = $('tank');
+    const wrap = $('stage');
+    renderer = new Renderer(canvas);
+    const eng = engine;
+    let hover = null;
+    let dragging = false;
+    let lastScrub = 0;
+    let last = performance.now();
+
+    eng.fxHandler = {
+      ripple: (x, y, color, big) => renderer.addRipple(x, y, color, big),
+      floater: (x, y, text, color, size, life) => renderer.addFloater(x, y, text, { color, size, life }),
+      sparkle: (x, y, color) => renderer.addSparkle(x, y, 14, color),
+      splash: (x, y) => renderer.addSplash(x, y),
+    };
+    const fit = () => {
+      const r = wrap.getBoundingClientRect();
+      renderer.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
+    };
+    const ro = new ResizeObserver(fit);
+    ro.observe(wrap);
+    fit();
+
+    const loop = (now) => {
+      const dt = Math.min(0.1, (now - last) / 1000);
+      last = now;
+      try {
+        eng.tick(dt);
+        if (eng.state) {
+          renderer.render(eng.state, {
+            now: now / 1000, cursors: eng.visibleCursors(), me: eng.me, tool, hover, focus, hiddenDrops: eng.hiddenDrops,
+          }, dt);
+        }
+      } catch (e) { console.error(e); }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+
+    const pos = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return renderer.toWorld(e.clientX - r.left, e.clientY - r.top);
+    };
+    const onMove = (e) => {
+      const p = pos(e);
+      eng.sendCursor(p.x, p.y, TOOL_LABEL[tool]);
+      if (eng.state) {
+        const f = renderer.hitFish(eng.state, p.x, p.y);
+        hover = f ? f.id : null;
+        const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops);
+        canvas.style.cursor = d || (f && tool !== 'scrub') ? 'pointer' : tool === 'scrub' ? 'none' : 'crosshair';
+      }
+      if (dragging && tool === 'scrub') {
+        const now = performance.now();
+        if (now - lastScrub > 90) { lastScrub = now; eng.dispatch({ type: 'scrub', x: p.x, y: p.y }); }
+      }
+    };
+    const onDown = (e) => {
+      sfx.unlock();
+      if (!eng.state) return;
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      const p = pos(e);
+      eng.sendCursor(p.x, p.y, TOOL_LABEL[tool]);
+      const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops);
+      if (d) { eng.dispatch({ type: 'collect', id: d.id }); return; }
+      if (tool !== 'scrub') {
+        const f = renderer.hitFish(eng.state, p.x, p.y);
+        if (f) { openObserve(f.id); return; }
+      }
+      if (tool === 'feed' || tool === 'premium') eng.dispatch({ type: 'feed', x: p.x, y: p.y, premium: tool === 'premium' });
+      else if (tool === 'tap') eng.dispatch({ type: 'tap', x: p.x, y: p.y });
+      else if (tool === 'scrub') { dragging = true; lastScrub = performance.now(); eng.dispatch({ type: 'scrub', x: p.x, y: p.y }); }
+    };
+    const onUp = () => { dragging = false; };
+    const onLeave = () => { hover = null; };
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerdown', onDown);
+    window.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointerleave', onLeave);
+    stopCanvas = () => {
+      ro.disconnect();
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerdown', onDown);
+      window.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointerleave', onLeave);
+      eng.fxHandler = null;
+      stopCanvas = null;
+    };
+  }
+
+  window.addEventListener('keydown', (e) => {
+    if (e.target instanceof HTMLInputElement) return;
+    if (e.key === 'Escape') { $('shop').classList.add('hidden'); $('invite').classList.add('hidden'); closeObserve(); return; }
+    if (!engine) return;
+    const t = TOOLS.find((x) => x.key === e.key);
+    if (t) { tool = t.id; renderTools(); }
+  });
+
+  // ---------------- 底部按鈕 ----------------
+  $('nightBtn').addEventListener('click', () => engine?.dispatch({ type: 'night', value: !engine.state?.night }));
+  const renderMute = () => { $('muteBtn').textContent = sfx.muted ? '音效：關' : '音效：開'; $('muteBtn').setAttribute('aria-pressed', String(sfx.muted)); };
+  renderMute();
+  $('muteBtn').addEventListener('click', () => { sfx.unlock(); sfx.setMuted(!sfx.muted); renderMute(); });
+
+  // ---------------- 商店 ----------------
+  let shopTab = 'fish';
+  const TABS = [['fish', '魚類'], ['sea', '海洋生物'], ['decor', '佈置'], ['items', '道具'], ['light', '燈光']];
+  const buy = (kind, id) => engine?.dispatch({ type: 'buy', kind, id });
+
+  function row({ icon, title, sub, label, can, onclick }) {
+    return h('li', {}, icon, h('div', { class: 'tx' }, h('b', {}, title), h('span', {}, sub)),
+      h('button', { class: 'primary', disabled: !can, onclick }, label));
+  }
+
+  function creatureRows(s, filter) {
+    return Object.entries(SPECIES).filter(([, S]) => filter(S)).map(([id, S]) => row({
+      icon: h('span', { class: 'ic', style: `background:${S.body};box-shadow:inset 0 0 0 4px ${S.fin};border-radius:50%` }),
+      title: S.name,
+      sub: `${S.desc ? S.desc + '・' : ''}每次產出約 ${S.coin} 金幣${S.group === 'sea' ? '，常掉貝殼' : ''}`,
+      label: `購買 ${S.cost} 金幣`, can: s.coins >= S.cost && s.fish.length < MAX_FISH, onclick: () => buy('fish', id),
+    }));
+  }
+
+  function renderShop() {
+    const s = engine?.state;
+    if (!s) return;
+    $('shopCoins').textContent = s.coins;
+    $('shopPearls').textContent = `${s.pearls}・貝殼 ${s.shells}・海晶石 ${s.gems}`;
+    $('shopTabs').replaceChildren(...TABS.map(([id, label]) =>
+      h('button', { role: 'tab', 'aria-selected': String(shopTab === id), onclick: () => { shopTab = id; renderShop(); } }, label)));
+    let items = [];
+    if (shopTab === 'fish') {
+      items = creatureRows(s, (S) => S.group !== 'sea');
+    } else if (shopTab === 'sea') {
+      items = creatureRows(s, (S) => S.group === 'sea');
+    } else if (shopTab === 'decor') {
+      items = Object.entries(DECOR).map(([id, D]) => {
+        const cur = D.cur || 'coins';
+        return row({
+          icon: h('span', { class: 'ic', style: cur === 'gems' ? 'background:rgba(143,243,255,.2);color:#8ff3ff' : cur === 'shells' ? 'background:rgba(255,201,168,.2);color:#ffc9a8' : 'background:rgba(52,211,153,.2);color:#a7f3d0' }, D.name[0]),
+          title: D.name, sub: `魚的心情 +${D.mood}（裝飾加成上限 20）`,
+          label: `購買 ${D.cost} ${CURRENCY[cur]}`, can: s[cur] >= D.cost, onclick: () => buy('decor', id),
+        });
+      });
+    } else if (shopTab === 'items') {
+      items = [
+        row({
+          icon: h('span', { class: 'ic', style: 'background:#fde047;border-radius:50%;box-shadow:0 0 16px rgba(255,214,80,.7)' }),
+          title: PREMIUM_PACK.name, sub: `目前庫存 ${s.premium}。飽食 +38、心情 +10，成長加速 1.8 倍`,
+          label: `購買 ${PREMIUM_PACK.cost} 金幣`, can: s.coins >= PREMIUM_PACK.cost, onclick: () => buy('premium', 'pack'),
+        }),
+        row({
+          icon: h('span', { class: 'ic', style: 'background:rgba(255,201,168,.25);color:#ffc9a8' }, '換'),
+          title: '貝殼換金幣', sub: `${TRADE.shells} 個貝殼換 ${TRADE.coins} 金幣`,
+          label: `兌換 ${TRADE.shells} 貝殼`, can: s.shells >= TRADE.shells, onclick: () => buy('trade', 'shells'),
+        }),
+        row({
+          icon: h('span', { class: 'ic', style: 'background:rgba(143,243,255,.2);color:#8ff3ff' }, '祝'),
+          title: '變異祝福', sub: `${BLESS.seconds / 60} 分鐘內，成魚變成稀有變異的機率加倍（可疊加時間）`,
+          label: `使用 ${BLESS.gems} 海晶石`, can: s.gems >= BLESS.gems, onclick: () => buy('bless', 'bless'),
+        }),
+      ];
+    } else {
+      items = Object.entries(LIGHTS).map(([id, L]) => {
+        const owned = s.ownedLights.includes(id);
+        const active = s.light === id;
+        return row({
+          icon: h('span', { class: 'ic', style: `background:linear-gradient(${L.day.join(',')})` }),
+          title: L.name, sub: owned ? (active ? '使用中' : '已擁有') : '用珍珠解鎖（稀有魚較常掉珍珠）',
+          label: owned ? (active ? '使用中' : '換上') : `解鎖 ${L.pearls} 珍珠`,
+          can: owned ? !active : s.pearls >= L.pearls,
+          onclick: () => engine?.dispatch(owned ? { type: 'light', id } : { type: 'buy', kind: 'light', id }),
+        });
+      });
+    }
+    $('shopItems').replaceChildren(...items);
+  }
+
+  $('shopBtn').addEventListener('click', () => { renderShop(); $('shop').classList.remove('hidden'); });
+
+  // ---------------- 邀請 ----------------
+  function openInvite() {
+    $('inviteCode').textContent = code;
+    $('inviteLink').value = `${location.origin}${location.pathname}?room=${code}&c=${enc(cfg)}`;
+    $('inviteHint').textContent = '朋友點開這個連結就能直接進來，不需要任何帳號。';
+    $('invite').classList.remove('hidden');
+  }
+  $('roomChip').addEventListener('click', openInvite);
+  $('copyBtn').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText($('inviteLink').value);
+      $('copyBtn').textContent = '已複製';
+      setTimeout(() => { $('copyBtn').textContent = '複製'; }, 1800);
+    } catch {
+      $('inviteLink').select();
+      toast('請手動複製連結');
+    }
+  });
+
+  for (const m of document.querySelectorAll('.modal')) {
+    m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); });
+    for (const b of m.querySelectorAll('.closeX')) b.addEventListener('click', () => m.classList.add('hidden'));
+  }
+}

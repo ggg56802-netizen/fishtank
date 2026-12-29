@@ -1,0 +1,312 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>雙人水族箱</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;700;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--abyss:#06243a;--deep:#041a2b;--foam:#e8fbff;--coral:#ff6b6b;--sea:#3b82f6;--gold:#ffd84a;--pearl:#f5c6ff;--line:rgba(255,255,255,.14)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--deep);color:var(--foam);font:16px/1.55 "M PLUS Rounded 1c","Noto Sans TC",system-ui,sans-serif;overflow-x:clip}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;border:0;border-radius:16px;min-height:44px;padding:8px 16px;font-weight:700;background:rgba(255,255,255,.1);transition:transform .1s,background .15s}
+button:hover{background:rgba(255,255,255,.2)}button:active{transform:scale(.96)}
+button:disabled{opacity:.4;cursor:default;transform:none}
+button:focus-visible,input:focus-visible{outline:3px solid #7fe3ff;outline-offset:2px}
+.primary{background:var(--coral);color:#fff;box-shadow:0 6px 18px rgba(255,107,107,.35)}.primary:hover{background:#ff8080}
+input{width:100%;min-height:48px;border-radius:16px;border:2px solid var(--line);background:rgba(255,255,255,.08);padding:10px 14px;font-weight:700;font-size:16px}
+input:focus{border-color:#7fe3ff;outline:none}
+.chip{display:inline-flex;align-items:center;gap:6px;border-radius:999px;background:rgba(255,255,255,.1);padding:4px 12px;font-size:14px;font-weight:700;min-height:32px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.hidden{display:none!important}
+.panel{background:rgba(6,36,58,.92);border:1px solid var(--line);border-radius:24px;box-shadow:0 20px 60px rgba(0,0,0,.45)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<!-- ========== 大廳 ========== -->
+<style>
+#lobby{min-height:100%;position:relative;overflow:hidden;background:linear-gradient(#7fd6f0,#1a7fa8 45%,#06243a)}
+#lobby .sand{position:absolute;bottom:0;left:0;right:0;height:90px;background:linear-gradient(#f1dca8,#c79f62);clip-path:polygon(0 40%,15% 30%,35% 45%,55% 28%,75% 42%,100% 30%,100% 100%,0 100%)}
+#lobby .ray{position:absolute;top:-10%;height:130%;width:110px;background:rgba(255,255,255,.1);filter:blur(18px)}
+#lobby main{position:relative;z-index:1;max-width:1040px;margin:0 auto;min-height:100vh;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:40px;padding:40px 16px 110px}
+#lobby .intro{flex:1 1 320px;max-width:440px;color:#fff}
+#lobby h1{font-size:clamp(38px,6vw,54px);line-height:1.05;margin:0;font-weight:800;text-shadow:0 4px 0 rgba(6,36,58,.3)}
+#lobby .intro p{font-size:18px;opacity:.92}
+#lobby .intro ul{padding:0;list-style:none;opacity:.88}
+#lobby .card{flex:1 1 340px;max-width:430px;padding:24px}
+#lobby label,.lbl{display:block;font-size:14px;font-weight:700;color:#bdefff;margin:0 0 8px}
+.colors{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:20px}
+.colors button{display:flex;align-items:center;gap:8px;border-radius:999px;border:2px solid transparent;background:rgba(255,255,255,.06);font-size:14px;padding:6px 12px}
+.colors button[aria-checked=true]{border-color:#fff;background:rgba(255,255,255,.2)}
+.colors span{width:20px;height:20px;border-radius:50%}
+.or{display:flex;align-items:center;gap:10px;color:rgba(255,255,255,.55);font-size:14px;margin:18px 0}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+#joinForm{display:flex;gap:8px}
+#joinCode{text-align:center;letter-spacing:.3em;text-transform:uppercase}
+.msg{margin-top:14px;border-radius:16px;padding:10px 14px;font-size:14px;font-weight:700;background:rgba(255,107,107,.2);color:#ffe0e0}
+.note{margin-top:14px;border-radius:16px;padding:10px 14px;font-size:14px;background:rgba(250,204,21,.13);color:#fff4c2}
+.linkbtn{background:none;min-height:36px;margin-top:10px;font-size:13px;opacity:.7;text-decoration:underline;padding:4px}
+.steps{padding-left:20px;margin:0 0 16px;font-size:14px;display:grid;gap:10px}.steps a{color:#9ee9ff}
+pre{max-height:140px;overflow:auto;background:rgba(0,0,0,.35);border-radius:12px;padding:10px;font-size:11px;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0}
+#lobby h2{font-weight:800}
+.fishdeco{position:absolute;animation:fl 4s ease-in-out infinite;opacity:.85}
+@keyframes fl{50%{transform:translateY(-8px)}}
+</style>
+<div id="lobby">
+  <div class="ray" style="left:14%;transform:rotate(12deg)"></div>
+  <div class="ray" style="left:58%;transform:rotate(-6deg);width:150px"></div>
+  <svg class="fishdeco" style="top:16%;left:6%;width:76px" viewBox="0 0 80 40" aria-hidden="true"><path d="M58 20L78 6 74 20 78 34Z" fill="#ff6b6b"/><ellipse cx="34" cy="20" rx="26" ry="14" fill="#ffb347"/><circle cx="48" cy="17" r="4" fill="#fff"/><circle cx="49" cy="17" r="2.2" fill="#0b2233"/></svg>
+  <svg class="fishdeco" style="top:70%;left:42%;width:54px;animation-delay:1.5s" viewBox="0 0 80 40" aria-hidden="true"><path d="M58 20L78 6 74 20 78 34Z" fill="#ff4d6d"/><ellipse cx="34" cy="20" rx="26" ry="14" fill="#4fd1ff"/><circle cx="48" cy="17" r="4" fill="#fff"/><circle cx="49" cy="17" r="2.2" fill="#0b2233"/></svg>
+  <svg class="fishdeco" style="top:30%;right:5%;width:92px;animation-delay:3s" viewBox="0 0 80 40" aria-hidden="true"><path d="M58 20L78 6 74 20 78 34Z" fill="#fff"/><ellipse cx="34" cy="20" rx="26" ry="14" fill="#ff7a2f"/><rect x="38" y="6" width="5" height="28" fill="#fff"/><circle cx="50" cy="17" r="4" fill="#fff"/><circle cx="51" cy="17" r="2.2" fill="#0b2233"/></svg>
+  <div class="sand"></div>
+  <main>
+    <section class="intro">
+      <h1>雙人水族箱</h1>
+      <p>和遠方的朋友一起養一缸魚。你餵食、我收金幣，一起擦玻璃、一起把幼魚養成稀有變異。</p>
+      <ul>
+        <li>・看得到對方的游標、表情與水波</li>
+        <li>・金幣共享，商店一起逛</li>
+        <li>・進度自動存在雲端，下次輸入同一個代碼就能繼續</li>
+      </ul>
+    </section>
+    <section class="card panel" id="lobbyCard">
+      <label for="nick">你的暱稱</label>
+      <input id="nick" maxlength="12" placeholder="例如：小海豚" autocomplete="off">
+      <p class="lbl" style="margin-top:18px">代表色</p>
+      <div class="colors" id="colors" role="radiogroup" aria-label="代表色"></div>
+      <button id="createBtn" class="primary" style="width:100%;font-size:18px;min-height:54px">建立新水族箱</button>
+      <div class="or">或加入朋友的水族箱</div>
+      <form id="joinForm">
+        <input id="joinCode" maxlength="6" placeholder="ABC123" aria-label="房間代碼" autocomplete="off">
+        <button type="submit" style="padding:8px 22px">加入</button>
+      </form>
+      <p id="lobbyMsg" class="msg hidden" role="alert"></p>
+      <button type="button" id="editCfg" class="linkbtn">連線設定</button>
+    </section>
+
+    <section class="card panel hidden" id="setup">
+      <h2 style="margin:0 0 6px;font-size:22px">第一次設定（只有建立者要做）</h2>
+      <p style="margin:0 0 14px;font-size:14px;opacity:.8">朋友用你的邀請連結進來時不用做這一步。</p>
+      <ol class="steps">
+        <li>到 <a href="https://supabase.com/dashboard" target="_blank" rel="noopener">supabase.com</a> 註冊（可用 Google 或 GitHub 登入），按 <b>New project</b> 建立專案。</li>
+        <li>左側點 <b>SQL Editor</b>，貼上下面這段後按 <b>Run</b>。
+          <pre id="sqlText">-- =========================================================
+-- 雙人水族箱：Supabase 資料表設定
+-- 在 Supabase 後台 → SQL Editor → New query，整段貼上後按 Run
+-- =========================================================
+
+-- 1) 房間表：每個水族箱一列，整個遊戲狀態存成 JSONB
+create table if not exists public.rooms (
+  id          text primary key check (id ~ &#x27;^[A-Z0-9]{6}$&#x27;),
+  state       jsonb not null,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+
+-- 2) 自動更新 updated_at
+create or replace function public.touch_rooms_updated_at()
+returns trigger language plpgsql as $$
+begin
+  new.updated_at := now();
+  return new;
+end $$;
+
+drop trigger if exists rooms_touch on public.rooms;
+create trigger rooms_touch before update on public.rooms
+for each row execute function public.touch_rooms_updated_at();
+
+-- 3) Row Level Security：知道房間代碼的人就能讀寫該房間（休閒遊戲等級的保護）
+alter table public.rooms enable row level security;
+
+drop policy if exists &quot;rooms_select&quot; on public.rooms;
+create policy &quot;rooms_select&quot; on public.rooms
+  for select to anon, authenticated using (true);
+
+drop policy if exists &quot;rooms_insert&quot; on public.rooms;
+create policy &quot;rooms_insert&quot; on public.rooms
+  for insert to anon, authenticated
+  with check (pg_column_size(state) &lt; 200000);
+
+drop policy if exists &quot;rooms_update&quot; on public.rooms;
+create policy &quot;rooms_update&quot; on public.rooms
+  for update to anon, authenticated
+  using (true)
+  with check (pg_column_size(state) &lt; 200000);
+
+-- 不開放 delete（不建立 delete policy 即代表禁止）
+
+-- 4) （可選）清除 60 天沒人玩的房間，可在 Database → Cron 設定每天執行：
+-- delete from public.rooms where updated_at &lt; now() - interval &#x27;60 days&#x27;;
+</pre>
+          <button type="button" id="copySql" style="min-height:36px;font-size:14px">複製 SQL</button>
+        </li>
+        <li>左側點 <b>Project Settings → API</b>（或 API Keys），把 <b>Project URL</b> 和 <b>anon / Publishable key</b> 貼到下面。</li>
+      </ol>
+      <form id="setupForm">
+        <label for="cfgUrl">Project URL</label>
+        <input id="cfgUrl" placeholder="https://xxxx.supabase.co" autocomplete="off">
+        <label for="cfgKey" style="margin-top:12px">anon / Publishable key</label>
+        <input id="cfgKey" placeholder="eyJhbGciOi… 或 sb_publishable_…" autocomplete="off">
+        <button type="submit" class="primary" style="width:100%;margin-top:16px">測試連線並儲存</button>
+      </form>
+      <p id="setupMsg" class="msg hidden" role="status"></p>
+    </section>
+  </main>
+</div>
+
+<!-- ========== 遊戲畫面 ========== -->
+<style>
+#game{height:100vh;display:flex;flex-direction:column;background:var(--abyss);transition:background .4s}
+#game.night{background:#030c18}
+#game header,#game .stats,#game footer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 14px}
+#game header h1{font-size:20px;margin:0 6px 0 0;font-weight:800}
+#players{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px}
+.code{letter-spacing:.2em;color:#9ee9ff}
+.stats{gap:6px 20px!important;padding-top:0!important}
+.money{font-size:24px;font-weight:800}
+.money small{font-size:13px;opacity:.7;margin-left:4px}
+.meters{display:flex;gap:16px;flex:1 1 260px}
+.meter{flex:1;min-width:110px}
+.meter div:first-child{display:flex;justify-content:space-between;font-size:12px;font-weight:700;opacity:.75}
+.bar{height:10px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden;margin-top:3px}
+.bar i{display:block;height:100%;border-radius:999px;transition:width .5s}
+#stage{position:relative;flex:1;min-height:0;margin:0 8px}
+#tank{position:absolute;inset:0;width:100%;height:100%;touch-action:none;user-select:none;cursor:crosshair}
+#loading{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:18px;font-weight:700;opacity:.75}
+#observe{position:absolute;left:12px;bottom:12px;width:min(300px,calc(100% - 24px));padding:14px 16px;z-index:6;animation:pop .2s ease-out}
+.obs-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+.obs-head b{display:block;font-size:22px;line-height:1.2}
+.obs-head span{font-size:13px;opacity:.75}
+.obs-head button{width:40px;min-height:40px;padding:0;font-size:22px}
+#obsDesc{margin:6px 0 8px;font-size:13px;opacity:.8}
+.obs-bars{display:grid;gap:6px;margin-bottom:10px}
+.obs-bars div{display:grid;grid-template-columns:3em 1fr 2.6em;align-items:center;gap:8px;font-size:12px;font-weight:700}
+#renameForm{display:flex;gap:6px}
+#renameForm input{min-height:42px;padding:6px 10px}
+#renameForm button{flex:none;min-height:42px;padding:6px 14px}
+.obs-tip{margin:8px 0 0;font-size:11px;opacity:.55}
+.items .grp{background:none;padding:6px 2px 0;font-size:13px;font-weight:800;opacity:.7}
+#toasts{position:absolute;left:0;right:0;top:12px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;z-index:5;padding:0 12px}
+.toast{border-radius:999px;padding:8px 16px;font-size:14px;font-weight:700;background:rgba(255,255,255,.93);color:var(--abyss);box-shadow:0 8px 20px rgba(0,0,0,.3);animation:pop .25s ease-out;text-align:center}
+.toast.coop{background:linear-gradient(90deg,var(--coral),var(--sea));color:#fff}
+.toast.rare{background:#fde047}.toast.good{background:#4ade80}
+@keyframes pop{from{transform:scale(.7);opacity:0}}
+.tools{display:flex;flex-wrap:wrap;gap:6px}
+.tools button[aria-checked=true]{background:#fff;color:var(--abyss)}
+.badge{background:#fde047;color:var(--abyss);border-radius:999px;padding:0 7px;font-size:12px;margin-left:4px}
+.emojis{display:flex;flex-wrap:wrap;gap:4px}
+.emojis button{width:44px;padding:0;font-size:21px}
+.right{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px}
+</style>
+<div id="game" class="hidden">
+  <header>
+    <button id="leaveBtn" aria-label="離開房間">← 離開</button>
+    <h1>雙人水族箱</h1>
+    <button class="chip" id="roomChip" title="邀請朋友">房號 <span class="code" id="roomCode"></span></button>
+    <span class="chip" id="statusChip"><span class="dot" id="statusDot"></span><span id="statusText">連線中</span></span>
+    <div id="players"></div>
+  </header>
+  <section class="stats">
+    <span class="money" style="color:var(--gold)">● <span id="coins">0</span><small>金幣</small></span>
+    <span class="money" style="color:var(--pearl)">◆ <span id="pearls">0</span><small>珍珠</small></span>
+    <span class="money" style="color:#ffc9a8">◗ <span id="shells">0</span><small>貝殼</small></span>
+    <span class="money" style="color:#8ff3ff">◇ <span id="gems">0</span><small>海晶石</small></span>
+    <span class="chip hidden" id="blessChip" style="color:#fde047"></span>
+    <span style="font-size:14px;font-weight:700;opacity:.75" id="fishInfo"></span>
+    <div class="meters">
+      <div class="meter" title="水藻越多水質越差，用清潔刷擦掉"><div><span>水質</span><span id="waterTxt"></span></div><div class="bar"><i id="waterBar"></i></div></div>
+      <div class="meter" title="一起餵食、一起清潔會提升，提高金幣產量與變異機率"><div><span>和諧度</span><span id="harmTxt"></span></div><div class="bar"><i id="harmBar" style="background:linear-gradient(90deg,#ff6b6b,#a78bfa,#3b82f6)"></i></div></div>
+    </div>
+  </section>
+  <section id="stage">
+    <canvas id="tank" role="img" aria-label="水族箱畫面：點擊投放飼料、敲玻璃或擦掉水藻，點金幣可以收集"></canvas>
+    <div id="loading">正在把水族箱注滿水…</div>
+    <div id="toasts" aria-live="polite"></div>
+    <aside id="observe" class="panel hidden" aria-label="觀察">
+      <div class="obs-head">
+        <div><b id="obsName"></b><span id="obsKind"></span></div>
+        <button id="obsClose" aria-label="結束觀察">×</button>
+      </div>
+      <p id="obsDesc"></p>
+      <div class="obs-bars" id="obsBars"></div>
+      <form id="renameForm">
+        <input id="renameInput" maxlength="8" placeholder="幫牠取個新名字" aria-label="新名字" autocomplete="off">
+        <button type="submit" class="primary">取名</button>
+      </form>
+      <p class="obs-tip">點其他生物可以切換觀察，按 Esc 或 × 回到全景</p>
+    </aside>
+  </section>
+  <footer>
+    <div class="tools" id="tools" role="radiogroup" aria-label="工具"></div>
+    <div class="emojis" id="emojis" aria-label="表情"></div>
+    <div class="right">
+      <button id="nightBtn" title="白天／夜晚（雙方同步）">開夜燈</button>
+      <button id="muteBtn">音效：開</button>
+      <button id="shopBtn" class="primary" style="padding:8px 22px">商店</button>
+    </div>
+  </footer>
+</div>
+
+<!-- ========== 對話框 ========== -->
+<style>
+.modal{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.45);display:flex;align-items:center;justify-content:center;padding:12px}
+.modal .panel{width:100%;max-width:500px;max-height:86vh;display:flex;flex-direction:column;animation:pop .2s ease-out}
+.modal h2{margin:0;font-size:24px;font-weight:800}
+.mhead{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:20px 20px 10px;flex-wrap:wrap}
+.tabs{display:flex;gap:6px;padding:0 20px}
+.tabs button{flex:1;font-size:14px;padding:6px}
+.tabs button[aria-selected=true]{background:#fff;color:var(--abyss)}
+.items{list-style:none;margin:12px 0 0;padding:0 20px 20px;overflow-y:auto;display:grid;gap:8px}
+.items li{display:flex;align-items:center;gap:12px;background:rgba(255,255,255,.05);border-radius:16px;padding:10px 12px}
+.items .ic{width:40px;height:40px;flex:none;border-radius:12px;display:flex;align-items:center;justify-content:center;font-weight:800}
+.items .tx{flex:1}
+.items .tx b{display:block}
+.items .tx span{font-size:13px;opacity:.65}
+.items button{font-size:14px;min-width:100px;padding:6px 10px}
+.bigcode{text-align:center;font-size:48px;font-weight:800;letter-spacing:.25em;color:#9ee9ff;margin:16px 0}
+.invite{padding:24px}
+.invite p{opacity:.8}
+.linkrow{display:flex;gap:8px}.linkrow button{flex:none;white-space:nowrap}
+</style>
+<div id="shop" class="modal hidden" role="dialog" aria-label="商店">
+  <div class="panel">
+    <div class="mhead">
+      <h2>共同商店</h2>
+      <div style="display:flex;gap:6px;align-items:center">
+        <span class="chip" style="color:var(--gold)">金幣 <span id="shopCoins"></span></span>
+        <span class="chip" style="color:var(--pearl)">珍珠 <span id="shopPearls"></span></span>
+        <button class="closeX" aria-label="關閉" style="width:44px;padding:0;font-size:22px">×</button>
+      </div>
+    </div>
+    <div class="tabs" id="shopTabs" role="tablist"></div>
+    <ul class="items" id="shopItems"></ul>
+  </div>
+</div>
+
+<div id="invite" class="modal hidden" role="dialog" aria-label="邀請朋友">
+  <div class="panel invite">
+    <h2>邀請朋友一起養魚</h2>
+    <p>請朋友打開這個遊戲網頁，在首頁輸入下面的房間代碼。</p>
+    <div class="bigcode" id="inviteCode"></div>
+    <div class="linkrow">
+      <input id="inviteLink" readonly aria-label="邀請連結">
+      <button class="primary" id="copyBtn">複製</button>
+    </div>
+    <p style="font-size:14px" id="inviteHint"></p>
+    <p style="font-size:14px">小技巧：兩人在 8 秒內都餵食會觸發「合作餵食」，一起擦玻璃也會提升和諧度。和諧度越高，金幣越多、越容易出現稀有變異。</p>
+    <button class="closeX" style="width:100%;margin-top:8px">開始養魚</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script type="module">
+/*BUNDLE*/
+</script>
+</body>
+</html>
