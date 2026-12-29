@@ -461,7 +461,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 // ===== constants.js =====
 const __m_constants = (() => {
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-const VERSION = '2026.12.29-9';
+const VERSION = '2026.12.29-10';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
@@ -4011,9 +4011,11 @@ const __m_pegdraw = (() => {
 // =========================================================
 const { ORBS } = __m_pegdata;
 
-const BW = 600, BH = 820;
+const BW = 600;
+const BH = 820;
 const STRIP = 200;
-const LX = BW / 2, LY = STRIP + 18;
+const LX = BW / 2;
+const LY = STRIP + 18;
 const TAU = Math.PI * 2;
 const slotX = (pos) => 175 + (pos - 1) * 95;
 
@@ -4324,7 +4326,7 @@ class PegDraw {
   }
 }
 
-return { BW, STRIP, LX, TAU, slotX, PegDraw };
+return { BW, BH, STRIP, LX, LY, TAU, slotX, PegDraw };
 })();
 
 // ===== peg.js =====

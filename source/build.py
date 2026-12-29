@@ -11,6 +11,8 @@ def bundle():
     parts = []
     for name in ORDER:
         code = (SRC / f'{name}.js').read_text()
+        bad = re.findall(r'^export\s+(?:const|let)\s+\w+\s*=[^;\n]*,\s*\w+\s*=', code, re.M)
+        assert not bad, f'{name}: one export per line please: {bad}'
         exports = re.findall(r'^export\s+(?:async\s+)?(?:function|class|const|let)\s+(\w+)', code, re.M)
         for m in re.finditer(r'^export\s*\{([^}]*)\};?\s*$', code, re.M):
             exports += [x.strip() for x in m.group(1).split(',') if x.strip()]

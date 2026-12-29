@@ -3,9 +3,11 @@
 // =========================================================
 import { ORBS } from './pegdata.js';
 
-export const BW = 600, BH = 820;
+export const BW = 600;
+export const BH = 820;
 export const STRIP = 200;
-export const LX = BW / 2, LY = STRIP + 18;
+export const LX = BW / 2;
+export const LY = STRIP + 18;
 export const TAU = Math.PI * 2;
 export const slotX = (pos) => 175 + (pos - 1) * 95;
 
