@@ -335,32 +335,12 @@ export function step(state, dt, events = []) {
       }
     }
 
-    // 產出資源：魚類自動掉落；海洋生物要等玩家手動採集（採集前不會再累積）
-    const sea = S.group === 'sea';
-    if (sea && f.ready) continue;
+    // 產出資源：所有生物都不會自己掉落，要等玩家手動採集（採集前不會再累積）
+    if (f.ready) continue;
     f.timer -= dt * (0.5 + f.mood / 100) * (f.full > 15 ? 1 : 0.3);
     if (f.timer <= 0) {
       f.timer = S.interval * rand(0.8, 1.25);
-      if (sea) {
-        f.ready = rollSeaHarvest(state, f, S);
-        continue;
-      }
-      // 掉落物：海晶石（稀有）、珍珠、貝殼（海洋生物較常掉）、金幣
-      const gemChance = (f.stage === 2 ? 0.08 : 0) + (S.big ? 0.04 : 0);
-      const pearlChance = [0, 0.05, 0.14][f.stage];
-      const shellChance = S.group === 'sea' ? 0.28 : 0.05;
-      const r = Math.random();
-      if (r < gemChance) {
-        state.drops.push({ id: uid(), k: 'g', v: 1, x: f.x, y: f.y, ttl: 40 });
-      } else if (r < gemChance + pearlChance) {
-        state.drops.push({ id: uid(), k: 'p', v: 1, x: f.x, y: f.y, ttl: 35 });
-      } else if (r < gemChance + pearlChance + shellChance) {
-        state.drops.push({ id: uid(), k: 's', v: 1, x: f.x, y: Math.min(f.y, SAND - 20), ttl: 35 });
-      } else {
-        const v = Math.max(1, Math.round(S.coin * [0.5, 1, 1.6][f.stage] * (1 + state.harmony / 100)));
-        state.drops.push({ id: uid(), k: 'c', v, x: f.x, y: f.y, ttl: 30 });
-      }
-      if (state.drops.length > MAX_DROPS) state.drops.shift();
+      f.ready = rollHarvest(state, f, S);
     }
   }
 
@@ -406,15 +386,18 @@ function newAlgae(x, y) {
   };
 }
 
-// 海洋生物的採集內容：貝殼為主，偶爾海晶石或珍珠，其餘為金幣
-function rollSeaHarvest(state, f, S) {
+// 採集內容：魚類多為金幣；海洋生物多為貝殼；稀有變異與大型生物有機會出海晶石
+function rollHarvest(state, f, S) {
   const r = Math.random();
-  const gem = (f.stage === 2 ? 0.1 : 0) + (S.big ? 0.06 : 0);
-  const pearl = [0, 0.06, 0.15][f.stage];
+  const sea = S.group === 'sea';
+  const gem = (f.stage === 2 ? (sea ? 0.1 : 0.08) : 0) + (S.big ? (sea ? 0.06 : 0.04) : 0);
+  const pearl = sea ? [0, 0.06, 0.15][f.stage] : [0, 0.05, 0.14][f.stage];
+  const shell = sea ? 0.45 : 0.05;
   if (r < gem) return { k: 'g', v: 1 };
   if (r < gem + pearl) return { k: 'p', v: 1 };
-  if (r < gem + pearl + 0.45) return { k: 's', v: f.stage >= 1 ? 2 : 1 };
-  return { k: 'c', v: Math.max(1, Math.round(S.coin * [0.6, 1.2, 1.8][f.stage] * (1 + state.harmony / 100))) };
+  if (r < gem + pearl + shell) return { k: 's', v: sea && f.stage >= 1 ? 2 : 1 };
+  const mult = sea ? [0.6, 1.2, 1.8] : [0.5, 1, 1.6];
+  return { k: 'c', v: Math.max(1, Math.round(S.coin * mult[f.stage] * (1 + state.harmony / 100))) };
 }
 
 const addRes = (state, k, v) => {
@@ -591,17 +574,12 @@ function buy(state, a, events) {
 export function catchUp(state, elapsedSec, events = []) {
   const e = clamp(elapsedSec, 0, 8 * 3600);
   if (e < 30) return events;
-  let earned = 0;
+  // 離線期間不會自動產出資源：每隻生物頭上留一份等玩家回來採集
   for (const f of state.fish) {
     f.full = Math.max(8, f.full - e * 0.02);
     f.mood = clamp(f.mood + (45 - f.mood) * Math.min(1, e / 3600), 0, 100);
-    const S = SPECIES[f.sp];
-    if (S.group === 'sea') { if (!f.ready) f.ready = rollSeaHarvest(state, f, S); continue; }
-    earned += Math.floor(e / (S.interval * 6)) * Math.max(1, Math.round(S.coin * 0.3));
+    if (!f.ready) f.ready = rollHarvest(state, f, SPECIES[f.sp]);
   }
-  // 離線產出：原本的 1/10（上限也從 500 降為 50）
-  earned = Math.min(Math.floor(earned / 10), 50);
-  state.coins += earned;
   const newSpots = Math.min(Math.floor(e / 150), 18);
   for (let i = 0; i < newSpots && state.algae.length < MAX_ALGAE; i++) {
     const al = newAlgae();
@@ -616,7 +594,7 @@ export function catchUp(state, elapsedSec, events = []) {
   const mins = Math.round(e / 60);
   events.push({
     type: 'toast',
-    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，魚兒在這段期間產出 ${earned} 金幣，玻璃也長了些水藻${state.fish.some((f) => f.ready) ? '；海洋生物頭上有東西等你採集' : ''}`,
+    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，玻璃長了些水藻，每隻生物頭上都有東西等你採集`,
     tone: 'info',
   });
   return events;

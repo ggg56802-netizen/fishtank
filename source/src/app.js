@@ -1,7 +1,7 @@
 // 介面與輸入：大廳、遊戲主畫面、商店、邀請
 import { GameEngine } from './engine.js';
 import { Renderer } from './renderer.js';
-import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES } from './constants.js';
+import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION } from './constants.js';
 import { initSupabase, testSupabase, SupabaseSync } from './net.js';
 import { sfx } from './audio.js';
 
@@ -38,6 +38,7 @@ import { sfx } from './audio.js';
   const nick = $('nick');
   const joinCode = $('joinCode');
   nick.value = profile.name;
+  $('verText').textContent = `版本 ${VERSION}`;
   const params = new URLSearchParams(location.search);
   const urlCode = cleanCode(params.get('room'));
   if (urlCode.length === 6) joinCode.value = urlCode;
@@ -145,7 +146,14 @@ import { sfx } from './audio.js';
   $('emojis').replaceChildren(...EMOJIS.map((e) =>
     h('button', { type: 'button', title: e.label, 'aria-label': e.label, onclick: () => { sfx.unlock(); engine?.sendEmoji(e.char); } }, e.char)));
 
+  let warnedVersion = false;
   function renderPlayers(players) {
+    const stale = players.filter((p) => p.pid !== profile.pid && p.v !== VERSION);
+    $('verWarn').classList.toggle('hidden', !stale.length);
+    if (stale.length) {
+      $('verWarn').textContent = `${stale.map((p) => p.name).join('、')} 的遊戲版本和你不同，請大家按 Ctrl+F5 重新整理`;
+      if (!warnedVersion) { warnedVersion = true; toast('有人的遊戲版本不同，請大家重新整理', 'info'); }
+    }
     $('players').replaceChildren(...players.map((p) =>
       h('span', { class: 'chip', style: `box-shadow:inset 0 0 0 2px ${p.color}` },
         h('span', { class: 'dot', style: `background:${p.color}` }),
@@ -271,13 +279,11 @@ import { sfx } from './audio.js';
     $('obsKind').textContent = `${S.name}・${STAGE_NAMES[f.stage]}`;
     $('obsDesc').textContent = S.desc || (S.school ? '喜歡成群結隊地游' : '喜歡自己慢慢游');
     const hv = $('obsHarvest');
-    if (S.group === 'sea') {
+    {
       const names = { c: '金幣', p: '珍珠', s: '貝殼', g: '海晶石' };
       hv.classList.remove('hidden');
       $('obsHarvestText').textContent = f.ready ? `可以採集了：${names[f.ready.k]} ×${f.ready.v}` : '還在準備中，等牠頭上冒出泡泡';
       $('obsHarvestBtn').disabled = !f.ready;
-    } else {
-      hv.classList.add('hidden');
     }
     $('obsBars').replaceChildren(
       bar('飽食', f.full, '#ffb347'),
@@ -420,9 +426,7 @@ import { sfx } from './audio.js';
     return Object.entries(SPECIES).filter(([, S]) => filter(S)).map(([id, S]) => row({
       icon: h('span', { class: 'ic', style: `background:${S.body};box-shadow:inset 0 0 0 4px ${S.fin};border-radius:50%` }),
       title: S.name,
-      sub: S.group === 'sea'
-        ? `${S.desc ? S.desc + '・' : ''}不會自己掉資源，頭上冒出泡泡時點牠採集（多為貝殼）`
-        : `${S.desc ? S.desc + '・' : ''}每次產出約 ${S.coin} 金幣`,
+      sub: `${S.desc ? S.desc + '・' : ''}頭上冒出泡泡時點牠採集（${S.group === 'sea' ? '多為貝殼' : `多為金幣，約 ${S.coin}`}）`,
       label: `購買 ${S.cost} 金幣`, can: s.coins >= S.cost && s.fish.length < MAX_FISH, onclick: () => buy('fish', id),
     }));
   }

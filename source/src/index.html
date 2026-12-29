@@ -88,6 +88,7 @@ pre{max-height:140px;overflow:auto;background:rgba(0,0,0,.35);border-radius:12px
       </form>
       <p id="lobbyMsg" class="msg hidden" role="alert"></p>
       <button type="button" id="editCfg" class="linkbtn">連線設定</button>
+      <span id="verText" style="font-size:12px;opacity:.5;margin-left:8px"></span>
     </section>
 
     <section class="card panel hidden" id="setup">
@@ -214,6 +215,7 @@ create policy &quot;rooms_update&quot; on public.rooms
     <span class="chip" id="statusChip"><span class="dot" id="statusDot"></span><span id="statusText">連線中</span></span>
     <div id="players"></div>
   </header>
+  <p id="verWarn" class="hidden" role="alert" style="margin:0 14px 6px;padding:8px 14px;border-radius:14px;background:#facc15;color:#06243a;font-weight:800;font-size:14px"></p>
   <section class="stats">
     <span class="money" style="color:var(--gold)">● <span id="coins">0</span><small>金幣</small></span>
     <span class="money" style="color:var(--pearl)">◆ <span id="pearls">0</span><small>珍珠</small></span>

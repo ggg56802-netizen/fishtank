@@ -1,5 +1,6 @@
 // Supabase 連線層（Realtime Broadcast + Presence，rooms 資料表存檔）
 // supabase-js 由 CDN 載入，放在 window.supabase
+import { VERSION } from './constants.js';
 let client = null;
 
 export function initSupabase(url, key) {
@@ -67,13 +68,14 @@ export class SupabaseSync {
           name: String(m.name || '玩家').slice(0, 12),
           color: /^#[0-9a-f]{6}$/i.test(m.color) ? m.color : '#ffffff',
           joinedAt: Number(m.joinedAt) || 0,
+          v: typeof m.v === 'string' ? m.v.slice(0, 20) : '',
         });
       }
       this.h.players?.(players);
     });
     ch.subscribe(async (status) => {
       if (status === 'SUBSCRIBED') {
-        await ch.track({ pid: this.profile.pid, name: this.profile.name, color: this.profile.color, joinedAt: this.joinedAt });
+        await ch.track({ pid: this.profile.pid, name: this.profile.name, color: this.profile.color, joinedAt: this.joinedAt, v: VERSION });
         this.h.status?.('connected');
       } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
         this.h.status?.('error');
