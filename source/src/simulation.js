@@ -387,17 +387,27 @@ function newAlgae(x, y) {
 }
 
 // 採集內容：魚類多為金幣；海洋生物多為貝殼；稀有變異與大型生物有機會出海晶石
-function rollHarvest(state, f, S) {
-  const r = Math.random();
+// 非金幣資源依稀有度調降：貝殼 -50%、珍珠 -70%、海晶石 -90%
+// 金幣總產量為原本的 30%（扣掉的資源機率不會變成額外金幣）
+export function rollHarvest(state, f, S) {
   const sea = S.group === 'sea';
-  const gem = (f.stage === 2 ? (sea ? 0.1 : 0.08) : 0) + (S.big ? (sea ? 0.06 : 0.04) : 0);
-  const pearl = sea ? [0, 0.06, 0.15][f.stage] : [0, 0.05, 0.14][f.stage];
-  const shell = sea ? 0.45 : 0.05;
+  const gem0 = (f.stage === 2 ? (sea ? 0.1 : 0.08) : 0) + (S.big ? (sea ? 0.06 : 0.04) : 0);
+  const pearl0 = sea ? [0, 0.06, 0.15][f.stage] : [0, 0.05, 0.14][f.stage];
+  const shell0 = sea ? 0.45 : 0.05;
+  const gem = gem0 * 0.1;
+  const pearl = pearl0 * 0.3;
+  const shell = shell0 * 0.5;
+  const r = Math.random();
   if (r < gem) return { k: 'g', v: 1 };
   if (r < gem + pearl) return { k: 'p', v: 1 };
   if (r < gem + pearl + shell) return { k: 's', v: sea && f.stage >= 1 ? 2 : 1 };
   const mult = sea ? [0.6, 1.2, 1.8] : [0.5, 1, 1.6];
-  return { k: 'c', v: Math.max(1, Math.round(S.coin * mult[f.stage] * (1 + state.harmony / 100))) };
+  const coinFactor = (0.3 * (1 - gem0 - pearl0 - shell0)) / (1 - gem - pearl - shell);
+  const before = Math.max(1, Math.round(S.coin * mult[f.stage] * (1 + state.harmony / 100)));
+  const x = before * coinFactor;
+  // 不到 1 枚時：依機率給 1 枚，否則這一輪沒有東西可採（平均產量維持在 30%）
+  if (x < 1) return Math.random() < x ? { k: 'c', v: 1 } : null;
+  return { k: 'c', v: Math.floor(x) + (Math.random() < x % 1 ? 1 : 0) };
 }
 
 const addRes = (state, k, v) => {
@@ -578,7 +588,7 @@ export function catchUp(state, elapsedSec, events = []) {
   for (const f of state.fish) {
     f.full = Math.max(8, f.full - e * 0.02);
     f.mood = clamp(f.mood + (45 - f.mood) * Math.min(1, e / 3600), 0, 100);
-    if (!f.ready) f.ready = rollHarvest(state, f, SPECIES[f.sp]);
+    for (let i = 0; i < 12 && !f.ready; i++) f.ready = rollHarvest(state, f, SPECIES[f.sp]);
   }
   const newSpots = Math.min(Math.floor(e / 150), 18);
   for (let i = 0; i < newSpots && state.algae.length < MAX_ALGAE; i++) {
@@ -594,7 +604,7 @@ export function catchUp(state, elapsedSec, events = []) {
   const mins = Math.round(e / 60);
   events.push({
     type: 'toast',
-    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，玻璃長了些水藻，每隻生物頭上都有東西等你採集`,
+    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，玻璃長了些水藻，生物頭上有東西等你採集`,
     tone: 'info',
   });
   return events;

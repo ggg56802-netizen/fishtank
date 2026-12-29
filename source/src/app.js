@@ -426,7 +426,7 @@ import { sfx } from './audio.js';
     return Object.entries(SPECIES).filter(([, S]) => filter(S)).map(([id, S]) => row({
       icon: h('span', { class: 'ic', style: `background:${S.body};box-shadow:inset 0 0 0 4px ${S.fin};border-radius:50%` }),
       title: S.name,
-      sub: `${S.desc ? S.desc + '・' : ''}頭上冒出泡泡時點牠採集（${S.group === 'sea' ? '多為貝殼' : `多為金幣，約 ${S.coin}`}）`,
+      sub: `${S.desc ? S.desc + '・' : ''}頭上冒出泡泡時點牠採集（${S.group === 'sea' ? '多為貝殼和金幣' : '多為金幣'}）`,
       label: `購買 ${S.cost} 金幣`, can: s.coins >= S.cost && s.fish.length < MAX_FISH, onclick: () => buy('fish', id),
     }));
   }
