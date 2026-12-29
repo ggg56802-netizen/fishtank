@@ -54,7 +54,7 @@ export class SupabaseSync {
       config: { broadcast: { self: false, ack: false }, presence: { key: this.profile.pid } },
     });
     this.channel = ch;
-    for (const ev of ['state', 'act', 'ev', 'cur', 'emo']) {
+    for (const ev of ['state', 'act', 'ev', 'cur', 'emo', 'peg']) {
       ch.on('broadcast', { event: ev }, ({ payload }) => this.h[ev]?.(payload));
     }
     ch.on('presence', { event: 'sync' }, () => {

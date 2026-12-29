@@ -191,6 +191,9 @@ export class PegGame extends PegDraw {
       if (fx.opener) this._damageFoe(f, fx.opener, true);
     }
     if (fx.opener) this.text(BW / 2, 60, `開場 -${fx.opener}`, '#fde047', true);
+    // 觀戰隊友在地圖上送的護盾／冰凍，留到下一場戰鬥
+    if (this.run.pendBlock) { this.block += this.run.pendBlock; this.run.pendBlock = 0; }
+    if (this.run.pendFreeze) { for (const f of this.foes) f.frozen += this.run.pendFreeze; this.run.pendFreeze = 0; }
     if (this.chaosRelic) this.text(BW / 2, STRIP + 60, `混沌骰子：${RELICS[this.chaosRelic].name}`, '#f5c6ff', true);
     this.mode = 'aim';
     this.setAim(Math.PI / 2 - (Math.random() - 0.5) * 0.6);
@@ -873,6 +876,23 @@ export class PegGame extends PegDraw {
     if (f.explode) return f.pos <= 1 ? `自爆 ${atk}` : '靠近中';
     if (f.pos <= (f.range || 1)) return `攻擊 ${atk}${f.poisonHit ? `・毒${f.poisonHit}` : ''}${f.burnHit ? `・燒${f.burnHit}` : ''}`;
     return f.static ? '待命' : '前進';
+  }
+
+  // 給觀戰者的畫面快照（盡量精簡）
+  snapshot() {
+    const r = Math.round;
+    const s = { m: this.mode, act: this.act, kind: this.kind, bg: this.bg, block: this.block, poison: this.poison, burn: this.burn, thorns: this.thornsTurn + (this.fx.thorns || 0), hurt: this.hurt > 0 ? 1 : 0 };
+    s.foes = (this.foes || []).filter((f) => f.hp > 0).map((f) => ({
+      type: f.type, name: f.name, color: f.color, look: f.look, pos: f.pos, hp: f.hp, maxHp: f.maxHp, shield: f.shield, poison: f.poison, burn: f.burn,
+      frozen: f.frozen, weak: f.weak, vuln: f.vuln, armor: f.armor || 0, boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: this.intent(f),
+    }));
+    s.pegs = (this.pegs || []).filter((p) => !p.gone).map((p) => [r(p.x), r(p.y), p.type + (p.hit ? 'h' : '') + (p.type === 'd' && p.hp > 1 ? '2' : '') + (p.bombHits ? '!' : '')]);
+    s.rocks = (this.rocks || []).map((k) => [r(k.x), r(k.y), r(k.r)]);
+    if (this.mode === 'shoot' && this.shot) { s.balls = this.balls.map((b) => [r(b.x), r(b.y), b.r]); s.orb = this.shot.O.id; }
+    if (this.shot && (this.mode === 'shoot' || this.mode === 'resolve')) { s.dmg = this.shotDamage(); s.crit = !!this.shot.crit; }
+    if (this.mode === 'aim' && this.current) { s.cur = this.current.id; s.pv = this._preview().filter((_, i) => i % 3 === 0).map(([x, y]) => [r(x), r(y)]); }
+    s.texts = this.texts.slice(-12).map((t) => [r(t.x), r(t.y), String(t.s).slice(0, 30), t.c, t.big ? 1 : 0, Math.round(t.t * 100) / 100]);
+    return s;
   }
 
   // ---------------- 每幀 ----------------

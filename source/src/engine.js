@@ -78,7 +78,8 @@ export class GameEngine {
       .on('act', (a) => this._onRemoteAction(a))
       .on('ev', (evs) => this._handleEvents(evs, false))
       .on('cur', (c) => this._onCursor(c))
-      .on('emo', (e) => this._onEmoji(e));
+      .on('emo', (e) => this._onEmoji(e))
+      .on('peg', (p) => { if (p && typeof p === 'object' && typeof p.pid === 'string' && p.pid !== this.profile.pid) this._notify({ type: 'peg', p }); });
     this.sync.connect();
 
     setTimeout(() => {
@@ -246,6 +247,8 @@ export class GameEngine {
       } else if (e.type === 'honk') {
         sfx.honk();
         fx?.floater(e.x, e.y - 30, ['😂', '🤡', '🤣', '💄'][Math.floor(Math.random() * 4)], '#fff', 30);
+      } else if (e.type === 'assist') {
+        this._notify({ type: 'assist', kind: String(e.kind), to: String(e.to), from: String(e.from || '朋友').slice(0, 12) });
       } else if (e.type === 'splash') {
         sfx.bubble(0.2);
         fx?.splash(e.x, e.y);
@@ -275,6 +278,11 @@ export class GameEngine {
       color: p?.color || '#ffffff',
       at: performance.now(),
     });
+  }
+
+  // 彈珠冒險直播／觀戰訊息
+  sendPeg(p) {
+    this.sync.send('peg', { ...p, pid: this.profile.pid, name: this.profile.name });
   }
 
   sendEmoji(char) {

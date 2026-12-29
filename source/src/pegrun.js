@@ -93,6 +93,55 @@ export class PegRun {
     );
   }
 
+  // ---------------- 雙人：直播與助攻 ----------------
+  liveState(full) {
+    const r = this.run;
+    const out = { k: 'live', act: ACTS[this.act]?.name || '', hp: r.hp, maxHp: r.maxHp, gold: r.gold, mult: Math.round(this.mult * 100) / 100, tears: r.tears, deckN: r.deck.length, relicN: r.relics.length, done: this.done };
+    if (!full) return out;
+    const ov = this.els.overlay;
+    if (!ov.classList.contains('hidden')) {
+      const txt = (e) => (e?.innerText || e?.textContent || '').replace(/\s+/g, ' ').trim();
+      out.ov = {
+        title: txt(ov.querySelector('h3')).slice(0, 40),
+        sub: txt(ov.querySelector('p')).slice(0, 120),
+        items: [...ov.querySelectorAll('.card, .shoprow, .bagitem')].slice(0, 10).map((e) => txt(e).slice(0, 70)),
+        map: !!ov.querySelector('.pegmap'),
+      };
+    } else if (this.game.foes) out.g = this.game.snapshot();
+    return out;
+  }
+
+  pop(text) {
+    const stage = this.els.canvas.parentElement;
+    const el = h('div', { class: 'assistpop' }, text);
+    stage.append(el);
+    setTimeout(() => el.remove(), 2600);
+  }
+
+  cheer(from, char) {
+    this.pop(`${from}：${char}`);
+    sfx.pop();
+  }
+
+  applyAssist(kind, from) {
+    if (this.done) return;
+    const r = this.run, g = this.game;
+    const inBattle = this.els.overlay.classList.contains('hidden') && g.foes && !['won', 'lost', 'idle'].includes(g.mode);
+    let msg = '';
+    if (kind === 'heal') { const b = r.hp; r.hp = Math.min(r.maxHp, r.hp + 20); msg = `回復了 ${r.hp - b} HP`; }
+    else if (kind === 'block') { if (inBattle && !g.fx.noBlock) { g.block += 15; msg = '送來 15 點格擋'; } else { r.pendBlock = (r.pendBlock || 0) + 15; msg = '送來 15 點格擋（下一場戰鬥生效）'; } }
+    else if (kind === 'freeze') { if (inBattle) { for (const f of g.foes) if (f.hp > 0) f.frozen += 1; msg = '冰凍了所有敵人'; } else { r.pendFreeze = (r.pendFreeze || 0) + 1; msg = '下一場戰鬥開場冰凍敵人'; } }
+    else if (kind === 'orb') { const id = weightedOrb(1); r.deck.push({ id, lvl: Math.min(3, Math.max(1, this.fx.orbStartLvl || 1)) }); if (inBattle) g.drawPile.unshift({ ...r.deck[r.deck.length - 1], idx: r.deck.length - 1 }); msg = `送你一顆「${ORBS[id].name}」`; }
+    else if (kind === 'upgrade') { const c = shuffle(r.deck.filter((o) => o.lvl < 3))[0]; msg = c ? (c.lvl++, `把「${ORBS[c.id].name}」升到 Lv${c.lvl}`) : '想幫你升級，但彈珠都滿級了'; }
+    else if (kind === 'relic') { const id = this.relicChoices(1, 1)[0]; if (id) { this.addRelic(id); if (g.foes) g.fx = relicFx(r.relics); msg = `送你遺物「${RELICS[id].name}」`; } }
+    else return;
+    if (inBattle && kind === 'heal') g.text(70, 70, '+HP', '#86efac', true);
+    sfx.chime();
+    this.pop(`${from} ${msg}！`);
+    this.lastInfo = 0;
+    this.renderInfo();
+  }
+
   chip(t, style = '') { return h('span', { class: 'chip', style }, t); }
 
   renderInfo() {
@@ -107,6 +156,7 @@ export class PegRun {
       this.chip(`倍率 ×${this.mult.toFixed(2)}`, 'color:#fde047'),
     ];
     if (r.tears) kids.push(this.chip(`人魚之淚 ×${r.tears}`, 'color:#ffb3e1'));
+    if (this.watchers?.length) kids.push(this.chip(`👀 ${this.watchers.join('、')} 在看`, 'color:#67e8f9'));
     if (g.mode === 'aim' && g.current) {
       const cur = g.currentStat();
       kids.push(this.chip(`這一發：${cur.name} Lv${cur.lvl}（${cur.dmg}/${cur.crit}）`, 'color:#bdefff'));

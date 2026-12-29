@@ -1,5 +1,5 @@
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-export const VERSION = '2026.12.29-12';
+export const VERSION = '2026.12.29-13';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 export const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
@@ -54,6 +54,17 @@ export const DECOR = {
 export const CURRENCY = { coins: '金幣', pearls: '珍珠', shells: '貝殼', gems: '海晶石' };
 // 人魚之淚：只能從彈珠冒險取得，用來買飾品
 export const TEARS = '人魚之淚';
+
+// 彈珠冒險觀戰助攻：用兩人共用的資源幫正在冒險的人
+export const ASSISTS = {
+  heal:    { label: '補血', desc: '回復 20 HP', cur: 'coins', cost: 80, icon: '💗' },
+  block:   { label: '護盾', desc: '得到 15 點格擋', cur: 'coins', cost: 50, icon: '🛡️' },
+  freeze:  { label: '冰凍', desc: '所有敵人冰凍 1 回合', cur: 'coins', cost: 120, icon: '❄️' },
+  orb:     { label: '送彈珠', desc: '隨機送一顆彈珠', cur: 'shells', cost: 5, icon: '🔮' },
+  upgrade: { label: '升級', desc: '隨機升級一顆彈珠', cur: 'shells', cost: 8, icon: '⬆️' },
+  relic:   { label: '送遺物', desc: '隨機送一個遺物', cur: 'gems', cost: 2, icon: '🏺' },
+};
+export const CHEERS = ['👏', '🔥', '💪', '😱', '😂', '❤️'];
 // 飾品：slot 決定戴的位置（hat 頭頂、face 臉上、neck 脖子）
 export const ACCESSORIES = {
   bow:      { name: '蝴蝶結',   cost: 1, slot: 'hat',  color: '#ff6fa8' },

@@ -4,11 +4,12 @@
 // 其他玩家收到廣播的狀態快照後只做 kinematic() 外插，避免雙方算出不同結果。
 // =========================================================
 import {
-  WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS, ACCESSORIES, MAKEUP, MAKEUP_JOKES,
+  WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS, ACCESSORIES, ASSISTS, MAKEUP, MAKEUP_JOKES,
   MAX_FISH, MAX_ALGAE, MAX_DROPS, MAX_FOOD, MAX_DECOR, FISH_NAMES,
 } from './constants.js';
 
 const { W, H, SURFACE, SAND } = WORLD;
+const assistAt = new Map();
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
 export const uid = () => Math.random().toString(36).slice(2, 9);
@@ -599,6 +600,23 @@ export function applyAction(state, a, events = []) {
         events.push({ type: 'toast', text: `${a.name || '玩家'} 幫「${f.name}」取了新名字：${label}`, tone: 'good' });
         f.name = label;
       }
+      break;
+    }
+    case 'assist': {
+      // 觀戰者花共用資源幫正在玩彈珠冒險的人
+      const A = ASSISTS[a.kind];
+      if (!A || typeof a.target !== 'string' || a.target === a.pid) break;
+      const now = Date.now();
+      if (now - (assistAt.get(a.pid) || 0) < 300) break;
+      assistAt.set(a.pid, now);
+      if (state[A.cur] < A.cost) {
+        events.push({ type: 'toast', text: `${CURRENCY[A.cur]}不夠，無法${A.label}`, to: a.pid });
+        break;
+      }
+      state[A.cur] -= A.cost;
+      const target = String(a.targetName || '隊友').slice(0, 12);
+      events.push({ type: 'assist', kind: a.kind, to: a.target.slice(0, 20), from: String(a.name || '朋友').slice(0, 12) });
+      events.push({ type: 'toast', text: `${A.icon} ${a.name || '玩家'} 花了 ${A.cost} ${CURRENCY[A.cur]}幫 ${target} ${A.label}！`, tone: 'good' });
       break;
     }
     default:

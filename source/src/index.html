@@ -234,9 +234,11 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
   #observe{left:0;right:0;bottom:0;width:auto;max-height:62%;overflow-y:auto;border-radius:20px 20px 0 0;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
   .modal{padding:0;align-items:flex-end}
   .modal .panel{max-height:100dvh;border-radius:20px 20px 0 0}
-  body #pegModal{align-items:stretch}
-  body #pegModal .panel{height:100dvh;max-width:none;border-radius:0;border:0;background:#06243a;backdrop-filter:none}
-  #pegModal .mhead{padding:10px 14px 6px}
+  body #pegModal,body #watchModal{align-items:stretch}
+  body #pegModal .panel,body #watchModal .panel{height:100dvh;max-width:none;border-radius:0;border:0;background:#06243a;backdrop-filter:none}
+  #pegModal .mhead,#watchModal .mhead{padding:10px 14px 6px}
+  #watchAssist{padding-bottom:env(safe-area-inset-bottom)}
+  #watchAssist button{min-height:46px;font-size:13px}
   body .pegbody{padding:0 8px 8px;gap:6px}
   #pegControls{padding-bottom:env(safe-area-inset-bottom)}
   #toasts{top:6px}
@@ -315,6 +317,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     <div class="right">
       <button id="nightBtn" title="白天／夜晚（雙方同步）">開夜燈</button>
       <button id="muteBtn">音效：開</button>
+      <button id="watchBtn" class="hidden" style="background:#22d3ee;color:#06243a">👀 觀戰</button>
       <button id="pegBtn" style="background:#7c4dff;color:#fff">彈珠冒險</button>
       <button id="accBtn" style="background:#ff8fd0;color:#3a0b2a">飾品店</button>
       <button id="shopBtn" class="primary" style="padding:8px 22px">商店</button>
@@ -359,12 +362,13 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 </div>
 
 <style>
-#pegModal .panel{max-width:640px;height:94vh;height:94dvh;max-height:none}
+#pegModal .panel,#watchModal .panel{max-width:640px;height:94vh;height:94dvh;max-height:none}
 .pegbody{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 14px 14px;gap:8px}
 .peginfo{display:flex;gap:6px;font-size:12px;overflow-x:auto;scrollbar-width:none;flex:none;padding-bottom:2px}
 .peginfo .chip{flex:none;font-size:12px;min-height:28px;padding:2px 10px;white-space:nowrap}
 .peginfo button.chip{min-height:28px}
-#pegStage{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden}
+#pegStage,#watchStage{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden}
+#watchCanvas{position:absolute;inset:0;width:100%;height:100%}
 #pegCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
 #pegControls{display:grid;grid-template-columns:56px 56px 1fr 1.6fr;gap:8px;flex:none}
 #pegControls button{min-height:52px;font-size:18px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
@@ -404,7 +408,33 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .shoprow small{display:block;opacity:.7;font-size:12px}
 .shoprow button{flex:none;min-height:40px;font-size:14px;padding:4px 12px}
 .sold{opacity:.5;font-size:13px;flex:none}
+.assistpop{position:absolute;left:50%;top:22%;transform:translateX(-50%);z-index:3;background:#22d3ee;color:#06243a;font-weight:800;padding:8px 16px;border-radius:999px;font-size:15px;max-width:90%;text-align:center;pointer-events:none;box-shadow:0 6px 20px rgba(0,0,0,.4);animation:apop 2.6s ease-out forwards}
+@keyframes apop{0%{opacity:0;transform:translate(-50%,10px) scale(.9)}10%{opacity:1;transform:translate(-50%,0) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-14px)}}
+#watchAssist{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;flex:none}
+#watchAssist button{min-height:50px;font-size:14px;padding:4px 6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:0;line-height:1.2}
+#watchAssist button small{font-size:11px;opacity:.75;font-weight:600}
+#watchCheers{display:flex;gap:6px;flex:none;align-items:center;overflow-x:auto}
+#watchCheers button{flex:none;width:44px;min-height:40px;padding:0;font-size:20px}
+#watchOv .items{display:grid;gap:6px;width:100%;max-width:480px}
+#watchOv .items div{background:rgba(255,255,255,.08);border-radius:12px;padding:8px 10px;font-size:13px;text-align:left}
 </style>
+<div id="watchModal" class="modal hidden" role="dialog" aria-label="觀戰彈珠冒險">
+  <div class="panel">
+    <div class="mhead">
+      <h2 id="watchTitle">觀戰</h2>
+      <button id="watchClose" aria-label="關閉" style="width:44px;padding:0;font-size:22px">×</button>
+    </div>
+    <div class="pegbody">
+      <div class="peginfo" id="watchInfo"></div>
+      <div id="watchStage">
+        <canvas id="watchCanvas" aria-label="隊友的彈珠台"></canvas>
+        <div id="watchOv" class="overlay hidden"></div>
+      </div>
+      <div id="watchCheers"></div>
+      <div id="watchAssist"></div>
+    </div>
+  </div>
+</div>
 <div id="pegModal" class="modal hidden" role="dialog" aria-label="深海彈珠冒險">
   <div class="panel">
     <div class="mhead">
@@ -428,7 +458,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         </div>
         <h3>收手可以拿回（押注 × 倍率）</h3>
         <div class="payrow" id="pegPay"></div>
-        <p style="margin:0;font-size:13px;opacity:.7">每打贏一場戰鬥倍率就會上升（一般 +0.08、精英 +0.2、Boss +0.4，最高 ×5）。在營地或打倒 Boss 後可以收手帶走，中途落敗會輸掉押注。押注與獎勵都是兩人共用的資源。</p>
+        <p style="margin:0;font-size:13px;opacity:.7">每打贏一場戰鬥倍率就會上升（一般 +0.06、精英 +0.15、Boss +0.3，最高 ×5）。在營地或打倒 Boss 後可以收手帶走，中途落敗會輸掉押注。押注與獎勵都是兩人共用的資源。朋友可以隨時按「👀 觀戰」加入，用共用資源幫你補血、送彈珠。</p>
         <button id="pegStart" class="primary" style="min-height:52px;font-size:18px">押注並開始</button>
         <p id="pegMsg" class="msg hidden"></p>
       </section>

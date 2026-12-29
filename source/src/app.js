@@ -1,10 +1,11 @@
 // 介面與輸入：大廳、遊戲主畫面、商店、邀請
 import { GameEngine } from './engine.js';
 import { Renderer } from './renderer.js';
-import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS, MAKEUP } from './constants.js';
+import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS, MAKEUP, ASSISTS, CHEERS } from './constants.js';
 import { initSupabase, testSupabase, SupabaseSync } from './net.js';
 import { sfx } from './audio.js';
 import { PegRun, MAX_MULT } from './pegrun.js';
+import { PegWatch } from './pegwatch.js';
 
 {
   const $ = (id) => document.getElementById(id);
@@ -252,6 +253,8 @@ import { PegRun, MAX_MULT } from './pegrun.js';
       if (m.type === 'toast') toast(m.text, m.tone);
       else if (m.type === 'players') renderPlayers(m.players);
       else if (m.type === 'status') setStatus(m.status);
+      else if (m.type === 'peg') onPegMsg(m.p);
+      else if (m.type === 'assist') onAssist(m);
     });
     try {
       await eng.start({ create });
@@ -273,6 +276,9 @@ import { PegRun, MAX_MULT } from './pegrun.js';
     clearInterval(hudTimer);
     stopCanvas?.();
     closeObserve();
+    closeWatch();
+    liveRuns.clear();
+    watchers.clear();
     if (run) finishRun(0, pegRun?.run.tears || 0, '離開房間');
     pegRun?.destroy(); pegRun = null;
     $('pegModal').classList.add('hidden');
@@ -680,6 +686,7 @@ import { PegRun, MAX_MULT } from './pegrun.js';
 
   function finishRun(mult, tears, title) {
     if (!run) return;
+    engine?.sendPeg({ k: 'end', title: String(title).slice(0, 30), mult });
     engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
     const win = Math.floor(run.amount * mult);
     const cur = CURRENCY[run.cur];
@@ -714,6 +721,141 @@ import { PegRun, MAX_MULT } from './pegrun.js';
   }
   $('pegClose').addEventListener('click', closePeg);
 
+  // ---------------- 雙人：直播、觀戰、助攻 ----------------
+  const liveRuns = new Map();   // 其他人正在進行的冒險 pid -> { name, at, data }
+  const watchers = new Map();   // 正在看我的人 pid -> { name, at }
+  let watchPid = null;
+  let watchView = null;
+  let liveTick = 0;
+
+  // 我在玩：有人看就每 0.2 秒傳畫面，沒人看就每 2 秒報平安
+  setInterval(() => {
+    if (!engine || !pegRun || !run || pegRun.done) return;
+    const now = Date.now();
+    for (const [pid, w] of watchers) if (now - w.at > 6000) watchers.delete(pid);
+    const names = [...watchers.values()].map((w) => w.name);
+    if (String(names) !== String(pegRun.watchers || [])) { pegRun.watchers = names; pegRun.lastInfo = 0; pegRun.renderInfo(); }
+    liveTick++;
+    if (watchers.size) engine.sendPeg(pegRun.liveState(true));
+    else if (liveTick % 10 === 0) engine.sendPeg(pegRun.liveState(false));
+  }, 200);
+
+  function onPegMsg(p) {
+    const now = Date.now();
+    const name = String(p.name || '朋友').slice(0, 12);
+    if (p.k === 'live') {
+      if (!liveRuns.has(p.pid)) toast(`${name} 開始了彈珠冒險，可以按「👀 觀戰」幫忙！`, 'info');
+      liveRuns.set(p.pid, { name, at: now, data: p });
+      if (watchPid === p.pid) renderWatch(p);
+    } else if (p.k === 'end') {
+      liveRuns.delete(p.pid);
+      if (watchPid === p.pid) watchEnded(name, p);
+    } else if (p.k === 'watch' && p.to === profile.pid) {
+      if (!watchers.has(p.pid) && pegRun && run) pegRun.pop(`👀 ${name} 來觀戰了`);
+      watchers.set(p.pid, { name, at: now });
+    } else if (p.k === 'unwatch' && p.to === profile.pid) {
+      watchers.delete(p.pid);
+    } else if (p.k === 'cheer' && p.to === profile.pid && pegRun && run) {
+      if (CHEERS.includes(p.char)) pegRun.cheer(name, p.char);
+    }
+    updateWatchBtn();
+  }
+
+  function onAssist(m) {
+    if (m.to !== profile.pid || !pegRun || !run) return;
+    if (!ASSISTS[m.kind]) return;
+    pegRun.applyAssist(m.kind, m.from);
+  }
+
+  function updateWatchBtn() {
+    const now = Date.now();
+    for (const [pid, r] of liveRuns) if (now - r.at > 7000) liveRuns.delete(pid);
+    const first = [...liveRuns.entries()][0];
+    const btn = $('watchBtn');
+    btn.classList.toggle('hidden', !first);
+    if (first) btn.textContent = `👀 觀戰 ${first[1].name}`;
+  }
+  setInterval(updateWatchBtn, 1000);
+
+  $('watchBtn').addEventListener('click', () => {
+    const first = [...liveRuns.keys()][0];
+    if (first) openWatch(first);
+  });
+
+  function openWatch(pid) {
+    sfx.unlock();
+    watchPid = pid;
+    const r = liveRuns.get(pid);
+    $('watchTitle').textContent = `觀戰：${r?.name || '朋友'} 的彈珠冒險`;
+    $('watchModal').classList.remove('hidden');
+    $('watchOv').classList.add('hidden');
+    watchView?.destroy();
+    watchView = new PegWatch($('watchCanvas'));
+    $('watchCheers').replaceChildren(h('span', { style: 'font-size:13px;opacity:.7;flex:none' }, '加油：'), ...CHEERS.map((c) => h('button', { type: 'button', onclick: () => {
+      engine?.sendPeg({ k: 'cheer', to: pid, char: c });
+      sfx.pop();
+    } }, c)));
+    sendWatch();
+    if (r) renderWatch(r.data);
+  }
+
+  function sendWatch() { if (watchPid) engine?.sendPeg({ k: 'watch', to: watchPid }); }
+  setInterval(sendWatch, 2000);
+
+  function closeWatch() {
+    if (watchPid) engine?.sendPeg({ k: 'unwatch', to: watchPid });
+    watchPid = null;
+    watchView?.destroy();
+    watchView = null;
+    $('watchModal').classList.add('hidden');
+  }
+  $('watchClose').addEventListener('click', closeWatch);
+
+  let lastWatchUi = 0;
+  function renderWatch(d) {
+    watchView?.apply(d);
+    const ov = $('watchOv');
+    if (d.ov) {
+      ov.replaceChildren(
+        h('p', { class: 'sub' }, `${liveRuns.get(watchPid)?.name || '朋友'} 正在…`),
+        h('h3', {}, d.ov.map ? '看地圖、選下一站' : String(d.ov.title || '選單')),
+        d.ov.sub && !d.ov.map ? h('p', { class: 'sub' }, String(d.ov.sub)) : null,
+        Array.isArray(d.ov.items) && d.ov.items.length ? h('div', { class: 'items' }, d.ov.items.slice(0, 10).map((t) => h('div', {}, String(t)))) : null,
+      );
+      ov.classList.remove('hidden');
+    } else if (d.g) ov.classList.add('hidden');
+    const now = performance.now();
+    if (now - lastWatchUi < 250) return;
+    lastWatchUi = now;
+    const st = engine?.state;
+    $('watchInfo').replaceChildren(
+      h('span', { class: 'chip' }, String(d.act || '')),
+      h('span', { class: 'chip', style: 'color:#86efac' }, `HP ${d.hp}/${d.maxHp}`),
+      h('span', { class: 'chip', style: 'color:#ffc93c' }, `沙錢 ${d.gold}`),
+      h('span', { class: 'chip', style: 'color:#fde047' }, `倍率 ×${Number(d.mult).toFixed(2)}`),
+      h('span', { class: 'chip' }, `${d.deckN} 彈珠・${d.relicN} 遺物`),
+    );
+    $('watchAssist').replaceChildren(...Object.entries(ASSISTS).map(([kind, A]) => {
+      const have = st?.[A.cur] ?? 0;
+      return h('button', { type: 'button', disabled: have < A.cost || d.done || (kind === 'heal' && d.hp >= d.maxHp), title: A.desc, onclick: () => {
+        engine?.dispatch({ type: 'assist', kind, target: watchPid, targetName: liveRuns.get(watchPid)?.name || '' });
+        lastWatchUi = 0;
+      } }, `${A.icon} ${A.label}`, h('small', {}, `${A.cost} ${CURRENCY[A.cur]}（有 ${have}）`));
+    }));
+  }
+
+  function watchEnded(name, p) {
+    const ov = $('watchOv');
+    const m = Number(p.mult) || 0;
+    ov.replaceChildren(
+      h('h3', {}, `${name}：${String(p.title || '冒險結束')}`),
+      h('p', {}, m > 0 ? `帶回了押注 ×${m}` : '這次沒有帶回押注'),
+      h('button', { type: 'button', class: 'primary', onclick: closeWatch }, '回到水族箱'),
+    );
+    ov.classList.remove('hidden');
+    $('watchAssist').querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  }
+
   // ---------------- 邀請 ----------------
   function openInvite() {
     $('inviteCode').textContent = code;
@@ -735,6 +877,7 @@ import { PegRun, MAX_MULT } from './pegrun.js';
 
   for (const m of document.querySelectorAll('.modal')) {
     if (m.id === 'pegModal') { m.addEventListener('click', (e) => { if (e.target === m) closePeg(); }); continue; }
+    if (m.id === 'watchModal') { m.addEventListener('click', (e) => { if (e.target === m) closeWatch(); }); continue; }
     m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); });
     for (const b of m.querySelectorAll('.closeX')) b.addEventListener('click', () => m.classList.add('hidden'));
   }
