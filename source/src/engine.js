@@ -243,6 +243,9 @@ export class GameEngine {
         fx?.floater(e.x, e.y - 20, '💞', '#fff', 30);
       } else if (e.type === 'clean') {
         fx?.sparkle(e.x, e.y, '#d9fff0');
+      } else if (e.type === 'honk') {
+        sfx.honk();
+        fx?.floater(e.x, e.y - 30, ['😂', '🤡', '🤣', '💄'][Math.floor(Math.random() * 4)], '#fff', 30);
       } else if (e.type === 'splash') {
         sfx.bubble(0.2);
         fx?.splash(e.x, e.y);

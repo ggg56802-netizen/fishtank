@@ -117,6 +117,13 @@ class Sfx {
     this._tone({ f0: 700, f1: 1400, dur: 0.1, vol: 0.12 });
   }
 
+  // 小丑喇叭（化妝用）
+  honk() {
+    if (!this._ok()) return;
+    this._tone({ type: 'square', f0: 420, f1: 300, dur: 0.16, vol: 0.12 });
+    this._tone({ type: 'square', f0: 560, f1: 380, dur: 0.22, vol: 0.12, delay: 0.17 });
+  }
+
   chime() {
     if (!this._ok()) return;
     [784, 988, 1175].forEach((f, i) => this._tone({ f0: f, dur: 0.5, vol: 0.1, delay: i * 0.1 }));

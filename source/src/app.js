@@ -1,10 +1,10 @@
 // 介面與輸入：大廳、遊戲主畫面、商店、邀請
 import { GameEngine } from './engine.js';
 import { Renderer } from './renderer.js';
-import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS } from './constants.js';
+import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS, MAKEUP } from './constants.js';
 import { initSupabase, testSupabase, SupabaseSync } from './net.js';
 import { sfx } from './audio.js';
-import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
+import { PegRun, MAX_MULT } from './pegrun.js';
 
 {
   const $ = (id) => document.getElementById(id);
@@ -241,8 +241,8 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
     clearInterval(hudTimer);
     stopCanvas?.();
     closeObserve();
-    if (run) finishRun(0, '離開房間');
-    peg?.destroy(); peg = null;
+    if (run) finishRun(0, pegRun?.run.tears || 0, '離開房間');
+    pegRun?.destroy(); pegRun = null;
     $('pegModal').classList.add('hidden');
     const eng = engine;
     engine = null;
@@ -301,12 +301,35 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
       const key = JSON.stringify([f.id, f.acc, owned]);
       if ($('obsAcc').dataset.key !== key) { $('obsAcc').dataset.key = key; $('obsAcc').replaceChildren(...kids); }
     }
+    {
+      const mk = f.mk || {};
+      const key = JSON.stringify([f.id, mk]);
+      if ($('mkRows').dataset.key !== key) {
+        $('mkRows').dataset.key = key;
+        $('mkRows').replaceChildren(...Object.entries(MAKEUP).map(([slot, M]) => h('div', { class: 'mk-row' },
+          h('span', {}, M.label),
+          h('button', { type: 'button', 'aria-pressed': String(!mk[slot]), onclick: () => mk[slot] && engine.dispatch({ type: 'makeup', id: f.id, mk: { [slot]: null }, clear: true }) }, '無'),
+          ...Object.entries(M.opts).map(([val, name]) => h('button', { type: 'button', 'aria-pressed': String(mk[slot] === val), onclick: () => { sfx.unlock(); engine.dispatch({ type: 'makeup', id: f.id, mk: { [slot]: val } }); } }, name)))));
+      }
+    }
     $('obsBars').replaceChildren(
       bar('飽食', f.full, '#ffb347'),
       bar('心情', f.mood, '#ff7aa8'),
       bar('成長', f.stage === 2 ? 100 : f.growth * 100, '#5fe0a0'));
   }
   $('obsClose').addEventListener('click', closeObserve);
+  $('mkRandom').addEventListener('click', () => {
+    if (!focus) return;
+    sfx.unlock();
+    const slots = Object.keys(MAKEUP).sort(() => Math.random() - 0.5).slice(0, 3 + Math.floor(Math.random() * 3));
+    const mk = {};
+    for (const s of slots) { const opts = Object.keys(MAKEUP[s].opts); mk[s] = opts[Math.floor(Math.random() * opts.length)]; }
+    engine?.dispatch({ type: 'makeup', id: focus, mk });
+  });
+  $('mkClear').addEventListener('click', () => {
+    if (!focus) return;
+    engine?.dispatch({ type: 'makeup', id: focus, mk: Object.fromEntries(Object.keys(MAKEUP).map((s) => [s, null])), clear: true });
+  });
   $('obsHarvestBtn').addEventListener('click', () => { if (focus) engine?.dispatch({ type: 'harvest', id: focus }); });
   $('renameForm').addEventListener('submit', (e) => {
     e.preventDefault();
@@ -337,10 +360,18 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
       sparkle: (x, y, color) => renderer.addSparkle(x, y, 14, color),
       splash: (x, y) => renderer.addSplash(x, y),
     };
+    const updatePanBtns = () => {
+      $('panL').classList.toggle('hidden', !renderer.canPan || renderer.panX <= 0.01);
+      $('panR').classList.toggle('hidden', !renderer.canPan || renderer.panX >= 0.99);
+    };
     const fit = () => {
       const r = wrap.getBoundingClientRect();
-      renderer.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, 2));
+      renderer.resize(r.width, r.height, Math.min(window.devicePixelRatio || 1, renderer.lowFx ? 1.5 : 2));
+      updatePanBtns();
     };
+    const panStep = (d) => () => { renderer.panX += d; renderer._applyPan(); updatePanBtns(); };
+    $('panL').onclick = panStep(-0.25);
+    $('panR').onclick = panStep(0.25);
     const ro = new ResizeObserver(fit);
     ro.observe(wrap);
     fit();
@@ -365,6 +396,11 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
       return renderer.toWorld(e.clientX - r.left, e.clientY - r.top);
     };
     const onMove = (e) => {
+      if (touch) {
+        if (!touch.moved && Math.hypot(e.clientX - touch.x, e.clientY - touch.y) > 10) touch.moved = true;
+        if (touch.moved) { renderer.panBy(e.clientX - touch.lx); touch.lx = e.clientX; updatePanBtns(); }
+        return;
+      }
       const p = pos(e);
       eng.sendCursor(p.x, p.y, TOOL_LABEL[tool]);
       if (eng.state) {
@@ -378,10 +414,19 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
         if (now - lastScrub > 90) { lastScrub = now; eng.dispatch({ type: 'scrub', x: p.x, y: p.y }); }
       }
     };
+    // 手指：輕點才算點擊；滑動則左右平移水族箱（清潔刷除外）
+    let touch = null;
     const onDown = (e) => {
       sfx.unlock();
       if (!eng.state) return;
       try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      if (e.pointerType === 'touch' && tool !== 'scrub') {
+        touch = { x: e.clientX, y: e.clientY, lx: e.clientX, moved: false, ev: e };
+        return;
+      }
+      act(e);
+    };
+    const act = (e) => {
       const p = pos(e);
       eng.sendCursor(p.x, p.y, TOOL_LABEL[tool]);
       const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops);
@@ -397,7 +442,14 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
       else if (tool === 'tap') eng.dispatch({ type: 'tap', x: p.x, y: p.y });
       else if (tool === 'scrub') { dragging = true; lastScrub = performance.now(); eng.dispatch({ type: 'scrub', x: p.x, y: p.y }); }
     };
-    const onUp = () => { dragging = false; };
+    const onUp = (e) => {
+      dragging = false;
+      if (touch) {
+        const t = touch;
+        touch = null;
+        if (!t.moved) act(t.ev);
+      }
+    };
     const onLeave = () => { hover = null; };
     canvas.addEventListener('pointermove', onMove);
     canvas.addEventListener('pointerdown', onDown);
@@ -520,10 +572,9 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
   $('accBtn').addEventListener('click', () => { shopTab = 'acc'; renderShop(); $('shop').classList.remove('hidden'); });
 
   // ---------------- 深海彈珠冒險 ----------------
-  let peg = null;        // PegGame
-  let run = null;        // { betId, cur, amount, won }
+  let pegRun = null;     // PegRun
+  let run = null;        // { betId, cur, amount }
   let pegCur = 'coins';
-  let lastInfo = 0;
 
   function renderPegSetup() {
     const s = engine?.state;
@@ -537,8 +588,8 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
     amt.max = String(have);
     if (!amt.value || Number(amt.value) > have) amt.value = String(Math.max(1, Math.min(have, pegCur === 'coins' ? 50 : 3)));
     const a = Math.max(0, Math.floor(Number(amt.value) || 0));
-    $('pegPay').replaceChildren(...PAYOUT.map((m, i) =>
-      h('span', {}, i === 3 ? '打倒 Boss' : `贏第 ${i + 1} 場`, h('b', {}, `×${m}`), `${Math.floor(a * m)}`)));
+    $('pegPay').replaceChildren(...[['打完一章', 1.6], ['打完兩章', 2.4], ['征服深淵', 3.5], ['最高', MAX_MULT]].map(([t, m]) =>
+      h('span', {}, t, h('b', {}, `×${m}`), `約 ${Math.floor(a * m)}`)));
     $('pegStart').disabled = have < 1;
   }
   $('pegAmount').addEventListener('input', renderPegSetup);
@@ -548,7 +599,7 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
   function openPeg() {
     if (!engine?.state) return;
     $('pegModal').classList.remove('hidden');
-    if (!run) { showPegSetup(); }
+    if (!run) showPegSetup();
   }
   function showPegSetup() {
     $('pegSetup').classList.remove('hidden');
@@ -578,66 +629,25 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
     $('pegStart').disabled = false;
     if (!ok) return pegMsg('押注沒有成功，請再試一次');
     pegMsg('');
-    run = { betId, cur: pegCur, amount, won: -1 };
+    run = { betId, cur: pegCur, amount };
     $('pegSetup').classList.add('hidden');
     $('pegPlay').classList.remove('hidden');
-    $('pegOverlay').classList.add('hidden');
-    peg?.destroy();
-    peg = new PegGame($('pegCanvas'), {
-      onUpdate: updatePegInfo,
-      onBattleWon: battleWon,
-      onLose: () => finishRun(0, '你被打倒了……'),
-    });
-    peg.startBattle(0);
-  });
-
-  function updatePegInfo() {
-    const now = performance.now();
-    if (now - lastInfo < 200 || !peg || !run) return;
-    lastInfo = now;
-    const nextMult = run.won >= 0 ? PAYOUT[run.won] : 0;
-    const chip = (t, style = '') => h('span', { class: 'chip', style }, t);
-    $('pegInfo').replaceChildren(
-      chip(`第 ${peg.battle + 1}/${BATTLES.length} 場${peg.battle === 3 ? '・Boss' : ''}`),
-      chip(`HP ${peg.hp}/${peg.maxHp}`, 'color:#86efac'),
-      chip(`這一發：${ORBS[peg.current]?.name || ''}`, 'color:#bdefff'),
-      chip(`牌組 ${peg.deck.length} 顆`),
-      chip(`押注 ${run.amount} ${CURRENCY[run.cur]}`, 'color:#fde047'),
-      ...(peg.tears ? [chip(`${TEARS} ×${peg.tears}`, 'color:#ffb3e1')] : []),
-      ...(peg.relics.length ? [chip(`遺物：${peg.relics.map((r) => RELICS[r].name).join('、')}`, 'color:#f5c6ff')] : []),
-      ...(nextMult ? [chip(`目前可收手 ×${nextMult}`, 'color:#fde047')] : []),
+    pegRun?.destroy();
+    pegRun = new PegRun(
+      { canvas: $('pegCanvas'), overlay: $('pegOverlay'), info: $('pegInfo'), controls: $('pegControls') },
+      { onFinish: (mult, tears, title) => finishRun(mult, tears, title) },
     );
-  }
+    pegRun.start();
+  });
 
   function overlay(...kids) {
     $('pegOverlay').replaceChildren(...kids.filter(Boolean));
     $('pegOverlay').classList.remove('hidden');
+    $('pegControls').classList.add('hidden');
   }
 
-  function battleWon(i) {
-    run.won = i;
-    if (i === BATTLES.length - 1) return finishRun(PAYOUT[i], '打倒了深淵大王烏賊！');
-    const mult = PAYOUT[i];
-    const orbIds = Object.keys(ORBS).filter((o) => o !== 'stone');
-    const orb = orbIds[Math.floor(Math.random() * orbIds.length)];
-    const relicIds = Object.keys(RELICS).filter((r) => !peg.relics.includes(r));
-    const relic = relicIds.length ? relicIds[Math.floor(Math.random() * relicIds.length)] : null;
-    const next = () => { $('pegOverlay').classList.add('hidden'); peg.startBattle(i + 1); };
-    const card = (title, desc, tag, fn) => h('button', { type: 'button', onclick: () => { fn(); next(); } }, h('em', {}, tag), h('b', {}, title), h('small', {}, desc));
-    overlay(
-      h('h3', {}, `第 ${i + 1} 場勝利！`),
-      h('p', { style: 'margin:0;opacity:.85' }, `現在收手可以拿回 ${Math.floor(run.amount * mult)} ${CURRENCY[run.cur]}（×${mult}），或選一個獎勵繼續挑戰。`),
-      h('div', { class: 'cards' },
-        card(ORBS[orb].name, `${ORBS[orb].desc}（${ORBS[orb].dmg}/${ORBS[orb].crit}）`, '新彈珠', () => peg.addOrb(orb)),
-        relic ? card(RELICS[relic].name, RELICS[relic].desc, '遺物', () => peg.addRelic(relic)) : null,
-        card('休息一下', '回復 20 HP', '回血', () => peg.heal(20))),
-      h('button', { class: 'primary', type: 'button', onclick: () => finishRun(mult, '見好就收！') }, `收手，帶走 ${Math.floor(run.amount * mult)} ${CURRENCY[run.cur]}`),
-    );
-  }
-
-  function finishRun(mult, title) {
+  function finishRun(mult, tears, title) {
     if (!run) return;
-    const tears = peg?.tears || 0;
     engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
     const win = Math.floor(run.amount * mult);
     const cur = CURRENCY[run.cur];
@@ -646,23 +656,28 @@ import { PegGame, ORBS, RELICS, BATTLES, PAYOUT } from './peg.js';
       h('h3', {}, title),
       h('p', { style: 'margin:0;font-size:18px' }, mult > 0 ? `帶回 ${win} ${cur}（×${mult}）` : `輸掉了押注的 ${cur}`),
       tears ? h('p', { style: 'margin:0;font-size:18px;color:#ffb3e1' }, `撿到 ${tears} 顆${TEARS}！`) : null,
-      h('button', { class: 'primary', type: 'button', onclick: () => { peg?.destroy(); peg = null; showPegSetup(); } }, '再玩一次'),
+      h('button', { class: 'primary', type: 'button', onclick: () => { pegRun?.destroy(); pegRun = null; showPegSetup(); } }, '再玩一次'),
       h('button', { type: 'button', onclick: closePeg }, '回到水族箱'),
     );
   }
 
   function closePeg() {
     if (run) {
+      const keep = [...$('pegOverlay').childNodes];
+      const wasHidden = $('pegOverlay').classList.contains('hidden');
       overlay(
         h('h3', {}, '要放棄這次冒險嗎？'),
-        h('p', { style: 'margin:0' }, `放棄會輸掉押注的 ${run.amount} ${CURRENCY[run.cur]}`),
-        h('button', { class: 'primary', type: 'button', onclick: () => { finishRun(0, '放棄了冒險'); } }, '放棄'),
-        h('button', { type: 'button', onclick: () => { if (peg?.mode === 'won') battleWon(peg.battle); else $('pegOverlay').classList.add('hidden'); } }, '繼續玩'),
+        h('p', { style: 'margin:0' }, `放棄會輸掉押注的 ${run.amount} ${CURRENCY[run.cur]}（撿到的人魚之淚會保留）`),
+        h('button', { class: 'primary', type: 'button', onclick: () => finishRun(0, pegRun?.run.tears || 0, '放棄了冒險') }, '放棄'),
+        h('button', { type: 'button', onclick: () => {
+          if (wasHidden) { $('pegOverlay').classList.add('hidden'); $('pegControls').classList.remove('hidden'); }
+          else $('pegOverlay').replaceChildren(...keep);
+        } }, '繼續玩'),
       );
       return;
     }
-    peg?.destroy();
-    peg = null;
+    pegRun?.destroy();
+    pegRun = null;
     $('pegModal').classList.add('hidden');
   }
   $('pegClose').addEventListener('click', closePeg);

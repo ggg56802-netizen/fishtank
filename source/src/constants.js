@@ -1,5 +1,5 @@
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-export const VERSION = '2026.12.29-7';
+export const VERSION = '2026.12.29-8';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 export const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
@@ -65,6 +65,17 @@ export const ACCESSORIES = {
   pirate:   { name: '海盜帽',   cost: 3, slot: 'hat',  color: '#26232b' },
   halo:     { name: '天使光環', cost: 4, slot: 'hat',  color: '#fff3a6' },
 };
+// 化妝（免費、越搞笑越好）
+export const MAKEUP = {
+  brow:  { label: '眉毛', opts: { uni: '一字眉', angry: '生氣眉', worried: '八字眉', thick: '超粗蠟筆眉' } },
+  eye:   { label: '眼睛', opts: { googly: '晃晃大眼', lash: '超長假睫毛', panda: '熊貓眼', heart: '愛心眼', cross: '鬥雞眼' } },
+  nose:  { label: '鼻子', opts: { clown: '小丑紅鼻', pig: '豬鼻子', snot: '鼻涕泡泡' } },
+  mouth: { label: '嘴巴', opts: { sausage: '香腸嘴', grin: '小丑大笑', tongue: '吐舌頭', drool: '流口水', buck: '大暴牙' } },
+  cheek: { label: '臉頰', opts: { monkey: '猴屁股腮紅', freckle: '雀斑', spiral: '害羞漩渦', whisker: '貓鬍鬚' } },
+  beard: { label: '鬍子', opts: { mustache: '八字鬍', goatee: '山羊鬍', santa: '聖誕老人鬍' } },
+};
+export const MAKEUP_JOKES = ['（牠看起來非常滿意）', '（大家都笑翻了）', '（牠假裝沒發現）', '（隔壁的魚嚇到吐泡泡）', '（牠決定今天就這樣出門）', '（這是藝術）'];
+
 export const TRADE = { shells: 10, coins: 40 };          // 貝殼換金幣
 export const BLESS = { gems: 3, seconds: 600 };         // 變異祝福：10 分鐘內變異機率加倍
 

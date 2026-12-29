@@ -43,6 +43,10 @@ export class Renderer {
   constructor(canvas) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
+    // 手機：關掉最吃效能的陰影光暈
+    this.lowFx = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
+    if (this.lowFx) Object.defineProperty(this.ctx, 'shadowBlur', { get: () => 0, set: () => {} });
+    this.panX = 0.5;  // 直式手機時可以左右平移
     this.scale = 1;
     this.ox = 0;
     this.oy = 0;
@@ -65,9 +69,24 @@ export class Renderer {
     this.dpr = dpr;
     this.cssW = cssW;
     this.cssH = cssH;
-    this.scale = Math.min(cssW / W, cssH / H);
-    this.ox = (cssW - W * this.scale) / 2;
+    const fit = Math.min(cssW / W, cssH / H);
+    // 直式畫面：放大填滿高度（最多放大到寬度的 3 倍），左右滑動觀看
+    this.scale = cssW < cssH ? Math.min(cssH / H, (cssW / W) * 3) : fit;
+    this.canPan = W * this.scale > cssW + 2;
     this.oy = (cssH - H * this.scale) / 2;
+    this._applyPan();
+  }
+
+  _applyPan() {
+    this.panX = Math.max(0, Math.min(1, this.panX));
+    this.ox = this.canPan ? -(W * this.scale - this.cssW) * this.panX : (this.cssW - W * this.scale) / 2;
+  }
+
+  // 以螢幕像素平移
+  panBy(dxPx) {
+    if (!this.canPan) return;
+    this.panX -= dxPx / (W * this.scale - this.cssW);
+    this._applyPan();
   }
 
   toWorld(px, py) {
@@ -420,7 +439,7 @@ export class Renderer {
   }
 
   _ambient(ctx, state, dt) {
-    if (!this.reduced && Math.random() < dt * 2.2 && this.bubbles.length < 80) {
+    if (!this.reduced && Math.random() < dt * 2.2 && this.bubbles.length < (this.lowFx ? 35 : 80)) {
       const src = state.decor.length ? state.decor[Math.floor(Math.random() * state.decor.length)].x : Math.random() * W;
       this.bubbles.push(this._bubble(src + (Math.random() - 0.5) * 30, SAND - 5, 1.5 + Math.random() * 4));
     }
@@ -465,6 +484,7 @@ export class Renderer {
       alive.add(f.id);
       const p = this._smooth(f.id, f.x, f.y, dt);
       this._drawFish(ctx, f, p.x, p.y, now, state.night);
+      if (f.mk) this._drawMakeup(ctx, f, p.x, p.y, now);
       if (f.acc && ACCESSORIES[f.acc]) this._drawAcc(ctx, f, p.x, p.y, now);
       if (f.ready) this._readyIcon(ctx, f, p.x, p.y, now);
     }
@@ -986,6 +1006,164 @@ export class Renderer {
     const rx = S.long ? 1.35 : 1;
     const ry = S.tall ? 0.62 : S.round ? 0.85 : S.long ? 0.42 : S.shape === 'tang' ? 0.6 : 0.52;
     return { hat: [rx * 0.45, -ry * 1.0], face: [rx * 0.55, -ry * 0.18], neck: [rx * 0.2, ry * 0.55] };
+  }
+
+  // ---------- 搞笑化妝 ----------
+  // 以眼睛為中心、以「身長 24」為基準單位繪製；側面的魚只畫一隻眼，正面的生物畫兩隻
+  _drawMakeup(ctx, f, x, y, now) {
+    const S = SPECIES[f.sp];
+    const L = S.size * STAGE_SCALE[f.stage];
+    const front = { jelly: 0.3, crab: 0.2, starfish: 0.12, octopus: 0.2 }[S.shape];
+    const dir = front ? 1 : f.vx >= 0 ? 1 : -1;
+    const [fx, fy] = this._anchors(S).face;
+    const u = L / 24;
+    const mk = f.mk;
+    const ph = hashNum(f.id) * TAU;
+    ctx.save();
+    ctx.translate(x + fx * L * dir, y + fy * L);
+    ctx.scale(dir * u, u);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    const eyes = front ? [[-front * 24, 0], [front * 24, 0]] : [[0, 0]];
+    const cx = front ? 0 : 6;      // 臉中心（側面時往前一點）
+    const spread = front ? front * 24 : 0;
+
+    // 臉頰
+    if (mk.cheek === 'monkey') {
+      ctx.fillStyle = 'rgba(255,40,60,0.75)';
+      for (const sx of front ? [-1, 1] : [1]) { ctx.beginPath(); ctx.ellipse(cx + sx * (spread + 4) - (front ? 0 : 7), 8, 7, 5, 0, 0, TAU); ctx.fill(); }
+    } else if (mk.cheek === 'freckle') {
+      ctx.fillStyle = '#8b4a2b';
+      for (const sx of front ? [-1, 1] : [1]) for (let i = 0; i < 5; i++) { ctx.beginPath(); ctx.arc(cx + sx * (spread + 2) - (front ? 0 : 7) + (i % 3) * 3 - 3, 7 + Math.floor(i / 3) * 3, 1, 0, TAU); ctx.fill(); }
+    } else if (mk.cheek === 'spiral') {
+      ctx.strokeStyle = '#ff4f9a'; ctx.lineWidth = 1.4;
+      for (const sx of front ? [-1, 1] : [1]) {
+        const ox = cx + sx * (spread + 3) - (front ? 0 : 7), oy = 8;
+        ctx.beginPath();
+        for (let i = 0; i < 22; i++) { const a = i * 0.55 + now * 3, r = i * 0.25; const px = ox + Math.cos(a) * r, py = oy + Math.sin(a) * r; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }
+        ctx.stroke();
+      }
+    } else if (mk.cheek === 'whisker') {
+      ctx.strokeStyle = '#1b1b24'; ctx.lineWidth = 1.2;
+      for (const sx of front ? [-1, 1] : [1]) for (let i = -1; i <= 1; i++) { ctx.beginPath(); ctx.moveTo(cx + sx * (spread + 3), 9 + i * 2); ctx.lineTo(cx + sx * (spread + 16), 7 + i * 4); ctx.stroke(); }
+    }
+
+    // 眼睛
+    for (const [ex, ey] of eyes) {
+      if (mk.eye === 'googly' || mk.eye === 'cross') {
+        ctx.fillStyle = '#fff'; ctx.strokeStyle = '#111'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(ex, ey, 6.5, 0, TAU); ctx.fill(); ctx.stroke();
+        let px, py;
+        if (mk.eye === 'googly') { px = Math.sin(now * 9 + ph + ex) * 2.6; py = 2 + Math.cos(now * 7 + ph) * 1.4; }
+        else { px = front ? (ex < 0 ? 3.2 : -3.2) : 3.4; py = 1.2; }
+        ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(ex + px, ey + py, 3, 0, TAU); ctx.fill();
+      } else if (mk.eye === 'lash') {
+        ctx.strokeStyle = '#111'; ctx.lineWidth = 1.4;
+        for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(ex + i * 1.6, ey - 3.5); ctx.quadraticCurveTo(ex + i * 3.5, ey - 10, ex + i * 5 + 2, ey - 13 - Math.abs(Math.sin(now * 2)) * 2); ctx.stroke(); }
+      } else if (mk.eye === 'panda') {
+        ctx.fillStyle = 'rgba(25,20,35,0.78)';
+        ctx.beginPath(); ctx.ellipse(ex, ey + 1, 7.5, 6, -0.3, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(ex + 1, ey, 2.6, 0, TAU); ctx.fill();
+        ctx.fillStyle = '#111'; ctx.beginPath(); ctx.arc(ex + 1.4, ey, 1.4, 0, TAU); ctx.fill();
+      } else if (mk.eye === 'heart') {
+        const b = 1 + Math.sin(now * 6) * 0.15;
+        ctx.fillStyle = '#ff2d6f';
+        ctx.save(); ctx.translate(ex, ey); ctx.scale(b, b);
+        ctx.beginPath(); ctx.moveTo(0, 4); ctx.bezierCurveTo(-8, -2, -4, -8, 0, -3); ctx.bezierCurveTo(4, -8, 8, -2, 0, 4); ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // 眉毛
+    if (mk.brow) {
+      ctx.strokeStyle = '#1b1b24';
+      ctx.fillStyle = '#1b1b24';
+      if (mk.brow === 'uni') {
+        ctx.lineWidth = 3;
+        const x0 = front ? -spread - 7 : -7, x1 = front ? spread + 7 : 8;
+        ctx.beginPath(); ctx.moveTo(x0, -8); ctx.quadraticCurveTo((x0 + x1) / 2, -11, x1, -8); ctx.stroke();
+      } else {
+        for (const [ex] of eyes) {
+          const inner = front ? (ex < 0 ? 1 : -1) : 1; // 內側方向（靠近鼻子）
+          ctx.save(); ctx.translate(ex, -8);
+          if (mk.brow === 'angry') { ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(-6 * inner, -3); ctx.lineTo(5 * inner, 2); ctx.stroke(); }
+          else if (mk.brow === 'worried') { ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(-6 * inner, 2); ctx.lineTo(5 * inner, -3); ctx.stroke(); }
+          else if (mk.brow === 'thick') { ctx.beginPath(); ctx.ellipse(0, -1 + Math.sin(now * 4 + ph) * 1.2, 7, 3, 0, 0, TAU); ctx.fill(); }
+          ctx.restore();
+        }
+      }
+    }
+
+    // 鼻子
+    const nx = front ? 0 : 11, ny = front ? 6 : 4;
+    if (mk.nose === 'clown') {
+      ctx.fillStyle = '#ff1f3d';
+      ctx.beginPath(); ctx.arc(nx, ny, 4.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.7)'; ctx.beginPath(); ctx.arc(nx - 1.5, ny - 1.5, 1.3, 0, TAU); ctx.fill();
+    } else if (mk.nose === 'pig') {
+      ctx.fillStyle = '#ffb3c6'; ctx.strokeStyle = '#e0708f'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(nx, ny, 5, 4, 0, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#b84a6a';
+      ctx.beginPath(); ctx.ellipse(nx - 1.8, ny, 0.9, 1.5, 0, 0, TAU); ctx.ellipse(nx + 1.8, ny, 0.9, 1.5, 0, 0, TAU); ctx.fill();
+    } else if (mk.nose === 'snot') {
+      const r = 2 + (Math.sin(now * 1.5 + ph) * 0.5 + 0.5) * 6;
+      ctx.fillStyle = 'rgba(190,255,190,0.55)'; ctx.strokeStyle = 'rgba(120,200,120,0.9)'; ctx.lineWidth = 0.8;
+      ctx.beginPath(); ctx.arc(nx + (front ? 0 : r * 0.6), ny + r * 0.6, r, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.beginPath(); ctx.arc(nx + (front ? 0 : r * 0.6) - r * 0.35, ny + r * 0.3, r * 0.22, 0, TAU); ctx.fill();
+    }
+
+    // 嘴巴
+    const mx = front ? 0 : 9, my = front ? 12 : 9;
+    if (mk.mouth === 'sausage') {
+      ctx.fillStyle = '#ff3f6c';
+      ctx.beginPath(); ctx.ellipse(mx, my - 1.8, 6.5, 2.8, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(mx, my + 2, 6.5, 3, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = 'rgba(255,255,255,0.5)'; ctx.fillRect(mx - 3, my - 3.5, 3, 1);
+    } else if (mk.mouth === 'grin') {
+      ctx.fillStyle = '#d4002a';
+      ctx.beginPath(); ctx.moveTo(mx - 9, my - 2); ctx.quadraticCurveTo(mx, my + 12, mx + 9, my - 2); ctx.quadraticCurveTo(mx, my + 3, mx - 9, my - 2); ctx.fill();
+      ctx.fillStyle = '#fff'; ctx.fillRect(mx - 4, my, 8, 2);
+    } else if (mk.mouth === 'tongue') {
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(mx - 4, my); ctx.lineTo(mx + 4, my); ctx.stroke();
+      ctx.fillStyle = '#ff6f91';
+      const wag = Math.sin(now * 8 + ph) * 1.5;
+      ctx.beginPath(); ctx.ellipse(mx + wag, my + 4, 3.2, 4.5, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#d94a70'; ctx.lineWidth = 0.8; ctx.beginPath(); ctx.moveTo(mx + wag, my + 1); ctx.lineTo(mx + wag, my + 6); ctx.stroke();
+    } else if (mk.mouth === 'drool') {
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(mx, my - 2, 4, 0.2, Math.PI - 0.2); ctx.stroke();
+      const len = 4 + ((now * 3 + ph) % 4) * 3;
+      ctx.strokeStyle = 'rgba(180,230,255,0.9)'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(mx + 2, my + 1.5); ctx.lineTo(mx + 2, my + 1.5 + len); ctx.stroke();
+      ctx.fillStyle = 'rgba(180,230,255,0.9)'; ctx.beginPath(); ctx.arc(mx + 2, my + 2 + len, 1.6, 0, TAU); ctx.fill();
+    } else if (mk.mouth === 'buck') {
+      ctx.strokeStyle = '#111'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(mx - 4, my - 1); ctx.lineTo(mx + 4, my - 1); ctx.stroke();
+      ctx.fillStyle = '#fffdf0'; ctx.strokeStyle = '#999'; ctx.lineWidth = 0.6;
+      ctx.fillRect(mx - 3, my - 1, 2.8, 5); ctx.strokeRect(mx - 3, my - 1, 2.8, 5);
+      ctx.fillRect(mx + 0.2, my - 1, 2.8, 5); ctx.strokeRect(mx + 0.2, my - 1, 2.8, 5);
+    }
+
+    // 鬍子
+    const bx = front ? 0 : 8, by = front ? 10 : 7;
+    if (mk.beard === 'mustache') {
+      ctx.fillStyle = '#2b1d14';
+      const twitch = Math.sin(now * 5 + ph) * 0.12;
+      for (const sx of [-1, 1]) {
+        ctx.save(); ctx.translate(bx, by); ctx.rotate(sx * twitch); ctx.scale(sx, 1);
+        ctx.beginPath(); ctx.moveTo(0, 0); ctx.quadraticCurveTo(5, -3, 10, 1); ctx.quadraticCurveTo(12, -3, 9, -3); ctx.quadraticCurveTo(4, -5, 0, -1.5); ctx.fill();
+        ctx.restore();
+      }
+    } else if (mk.beard === 'goatee') {
+      ctx.fillStyle = '#3a2a1e';
+      ctx.beginPath(); ctx.moveTo(bx - 3, by + 4); ctx.lineTo(bx + 3, by + 4); ctx.lineTo(bx + Math.sin(now * 3) * 1.5, by + 14); ctx.closePath(); ctx.fill();
+    } else if (mk.beard === 'santa') {
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 7; i++) { ctx.beginPath(); ctx.arc(bx - 9 + i * 3, by + 6 + Math.sin(i * 1.7) * 2, 4, 0, TAU); ctx.fill(); }
+      ctx.beginPath(); ctx.ellipse(bx, by + 12, 8, 7, 0, 0, TAU); ctx.fill();
+    }
+    ctx.restore();
   }
 
   _drawAcc(ctx, f, x, y, now) {

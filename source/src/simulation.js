@@ -4,7 +4,7 @@
 // 其他玩家收到廣播的狀態快照後只做 kinematic() 外插，避免雙方算出不同結果。
 // =========================================================
 import {
-  WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS, ACCESSORIES,
+  WORLD, SPECIES, DECOR, LIGHTS, PREMIUM_PACK, STAGE_SCALE, STAGE_NAMES, CURRENCY, TRADE, BLESS, ACCESSORIES, MAKEUP, MAKEUP_JOKES,
   MAX_FISH, MAX_ALGAE, MAX_DROPS, MAX_FOOD, MAX_DECOR, FISH_NAMES,
 } from './constants.js';
 
@@ -527,11 +527,12 @@ export function applyAction(state, a, events = []) {
     case 'payout': {
       const bet = state.bets[a.betId];
       if (!bet || bet.pid !== a.pid) break;
-      const mult = [0, 1.2, 1.6, 2.2, 3].includes(a.mult) ? a.mult : 0;
+      const m = Number(a.mult);
+      const mult = m > 0 && m <= 5 ? Math.round(m * 100) / 100 : 0;
       delete state.bets[a.betId];
       const win = Math.floor(bet.amount * mult);
       state[bet.cur] += win;
-      const tears = Math.max(0, Math.min(6, Math.floor(Number(a.tears) || 0)));
+      const tears = Math.max(0, Math.min(10, Math.floor(Number(a.tears) || 0)));
       state.tears += tears;
       events.push({
         type: 'toast',
@@ -540,6 +541,27 @@ export function applyAction(state, a, events = []) {
           : `${a.name || '玩家'} 在彈珠冒險中落敗，輸掉了 ${bet.amount} ${CURRENCY[bet.cur]}`) + (tears ? `，還撿到 ${tears} 顆人魚之淚` : ''),
         tone: win > bet.amount ? 'rare' : 'info',
       });
+      break;
+    }
+    case 'makeup': {
+      // a.mk：{ 部位: 選項或 null }，可以一次改一個或全部
+      const f = state.fish.find((x) => x.id === a.id);
+      if (!f || !a.mk || typeof a.mk !== 'object') break;
+      const mk = { ...(f.mk || {}) };
+      const added = [];
+      for (const [slot, val] of Object.entries(a.mk)) {
+        if (!MAKEUP[slot]) continue;
+        if (val === null) delete mk[slot];
+        else if (MAKEUP[slot].opts[val]) { mk[slot] = val; added.push(MAKEUP[slot].opts[val]); }
+      }
+      f.mk = Object.keys(mk).length ? mk : null;
+      const joke = MAKEUP_JOKES[Math.floor(Math.random() * MAKEUP_JOKES.length)];
+      events.push({
+        type: 'toast',
+        text: a.clear ? `${a.name || '玩家'} 幫 ${f.name} 卸了妝` : `${a.name || '玩家'} 幫 ${f.name} 畫了${added.join('、')}${joke}`,
+        tone: 'good',
+      });
+      if (!a.clear) events.push({ type: 'honk', x: f.x, y: f.y });
       break;
     }
     case 'equip': {

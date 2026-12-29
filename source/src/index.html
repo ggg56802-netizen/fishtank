@@ -196,8 +196,49 @@ create policy &quot;rooms_update&quot; on public.rooms
 .obs-acc{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px;font-size:13px}
 .obs-acc button{min-height:34px;padding:2px 10px;font-size:13px;border-radius:999px}
 .obs-acc .lbl2{width:100%;font-weight:700;opacity:.8}
+.obs-mk{margin-bottom:10px;background:rgba(255,255,255,.06);border-radius:14px;padding:6px 10px}
+.obs-mk summary{cursor:pointer;font-weight:800;font-size:14px;min-height:32px;display:flex;align-items:center}
+.mk-quick{display:flex;gap:6px;margin:6px 0}
+.mk-quick button{flex:1;min-height:38px;font-size:14px;padding:4px}
+.mk-row{display:flex;gap:4px;align-items:center;overflow-x:auto;scrollbar-width:none;padding:3px 0}
+.mk-row>span{flex:none;width:2.6em;font-size:12px;font-weight:700;opacity:.8}
+.mk-row button{flex:none;min-height:32px;padding:2px 9px;font-size:12px;border-radius:999px}
+.mk-row button[aria-pressed=true]{background:#ff8fd0;color:#3a0b2a}
+#mkRows{max-height:30vh;overflow-y:auto}
 .obs-tip{margin:8px 0 0;font-size:11px;opacity:.55}
 .items .grp{background:none;padding:6px 2px 0;font-size:13px;font-weight:800;opacity:.7}
+.panbtn{position:absolute;top:50%;transform:translateY(-50%);z-index:4;width:40px;min-height:64px;padding:0;font-size:30px;background:rgba(6,36,58,.55);border-radius:14px}
+#panL{left:6px}#panR{right:6px}
+button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+/* ---------- 手機版 ---------- */
+@media (max-width:760px){
+  #game{height:100dvh}
+  #game header{padding:6px 8px;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none}
+  #game header h1{display:none}
+  #game header>*{flex:none}
+  #players{flex-wrap:nowrap;margin-left:0}
+  #leaveBtn{min-height:36px;padding:4px 10px;font-size:14px}
+  .stats{flex-wrap:nowrap!important;overflow-x:auto;scrollbar-width:none;padding:0 8px 4px!important;gap:12px!important}
+  .stats>*{flex:none}
+  .money{font-size:17px}.money small{font-size:11px}
+  .meters{flex:none;width:230px;gap:10px}
+  #stage{margin:0 4px}
+  #game footer{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:6px 8px calc(6px + env(safe-area-inset-bottom));gap:6px;scroll-snap-type:x proximity}
+  #game footer>*{flex:none;flex-wrap:nowrap}
+  #game footer .right{margin-left:0}
+  .tools button,.right button{padding:6px 12px;font-size:14px}
+  .emojis button{width:40px;min-height:40px;font-size:19px}
+  #observe{left:0;right:0;bottom:0;width:auto;max-height:62%;overflow-y:auto;border-radius:20px 20px 0 0;padding:12px 14px calc(12px + env(safe-area-inset-bottom))}
+  .modal{padding:0;align-items:flex-end}
+  .modal .panel{max-height:100dvh;border-radius:20px 20px 0 0}
+  body #pegModal{align-items:stretch}
+  body #pegModal .panel{height:100dvh;max-width:none;border-radius:0;border:0;background:#06243a;backdrop-filter:none}
+  #pegModal .mhead{padding:10px 14px 6px}
+  body .pegbody{padding:0 8px 8px;gap:6px}
+  #pegControls{padding-bottom:env(safe-area-inset-bottom)}
+  #toasts{top:6px}
+  .toast{font-size:13px;padding:6px 12px}
+}
 #toasts{position:absolute;left:0;right:0;top:12px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;z-index:5;padding:0 12px}
 .toast{border-radius:999px;padding:8px 16px;font-size:14px;font-weight:700;background:rgba(255,255,255,.93);color:var(--abyss);box-shadow:0 8px 20px rgba(0,0,0,.3);animation:pop .25s ease-out;text-align:center}
 .toast.coop{background:linear-gradient(90deg,var(--coral),var(--sea));color:#fff}
@@ -235,6 +276,8 @@ create policy &quot;rooms_update&quot; on public.rooms
   <section id="stage">
     <canvas id="tank" role="img" aria-label="水族箱畫面：點擊投放飼料、敲玻璃或擦掉水藻，點金幣可以收集"></canvas>
     <div id="loading">正在把水族箱注滿水…</div>
+    <button id="panL" class="panbtn hidden" aria-label="往左看">‹</button>
+    <button id="panR" class="panbtn hidden" aria-label="往右看">›</button>
     <div id="toasts" aria-live="polite"></div>
     <aside id="observe" class="panel hidden" aria-label="觀察">
       <div class="obs-head">
@@ -248,6 +291,14 @@ create policy &quot;rooms_update&quot; on public.rooms
       </div>
       <div class="obs-bars" id="obsBars"></div>
       <div class="obs-acc" id="obsAcc"></div>
+      <details class="obs-mk" id="obsMk">
+        <summary>化妝台（免費，越醜越好）</summary>
+        <div class="mk-quick">
+          <button type="button" id="mkRandom" class="primary">隨機亂畫</button>
+          <button type="button" id="mkClear">卸妝</button>
+        </div>
+        <div id="mkRows"></div>
+      </details>
       <form id="renameForm">
         <input id="renameInput" maxlength="8" placeholder="幫牠取個新名字" aria-label="新名字" autocomplete="off">
         <button type="submit" class="primary">取名</button>
@@ -305,11 +356,16 @@ create policy &quot;rooms_update&quot; on public.rooms
 </div>
 
 <style>
-#pegModal .panel{max-width:620px;height:94vh;max-height:94vh}
-.pegbody{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 16px 16px;gap:10px}
-.peginfo{display:flex;flex-wrap:wrap;gap:6px;font-size:13px}
+#pegModal .panel{max-width:640px;height:94vh;height:94dvh;max-height:none}
+.pegbody{flex:1;min-height:0;display:flex;flex-direction:column;padding:0 14px 14px;gap:8px}
+.peginfo{display:flex;gap:6px;font-size:12px;overflow-x:auto;scrollbar-width:none;flex:none;padding-bottom:2px}
+.peginfo .chip{flex:none;font-size:12px;min-height:28px;padding:2px 10px;white-space:nowrap}
+.peginfo button.chip{min-height:28px}
 #pegStage{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden}
 #pegCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
+#pegControls{display:grid;grid-template-columns:56px 56px 1fr 1.6fr;gap:8px;flex:none}
+#pegControls button{min-height:52px;font-size:18px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#pegControls .pc-fire{font-size:20px}
 .pegsetup{overflow-y:auto;display:grid;gap:12px;font-size:15px}
 .pegsetup h3{margin:4px 0 0;font-size:17px}
 .curs{display:flex;flex-wrap:wrap;gap:6px}
@@ -317,12 +373,34 @@ create policy &quot;rooms_update&quot; on public.rooms
 .payrow{display:flex;gap:6px;flex-wrap:wrap}
 .payrow span{flex:1;min-width:70px;text-align:center;background:rgba(255,255,255,.08);border-radius:12px;padding:6px;font-size:13px}
 .payrow b{display:block;font-size:18px;color:#fde047}
-.overlay{position:absolute;inset:0;background:rgba(3,20,35,.86);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:16px;text-align:center;z-index:2;overflow-y:auto}
-.overlay h3{margin:0;font-size:24px}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;width:100%;max-width:520px}
-.cards button{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;padding:12px;border-radius:16px;background:rgba(255,255,255,.1);min-height:96px}
-.cards button small{font-size:12px;opacity:.75;font-weight:400}
-.cards button em{font-style:normal;font-size:11px;color:#9ee9ff}
+.overlay{position:absolute;inset:0;background:rgba(3,20,35,.92);display:flex;flex-direction:column;align-items:center;gap:10px;padding:16px;text-align:center;z-index:2;overflow-y:auto}
+.overlay>*{flex:none}
+.overlay h3{margin:6px 0 0;font-size:22px}
+.overlay p{margin:0;max-width:520px}
+.overlay .sub{opacity:.75;font-size:14px}
+.overlay>button{min-width:200px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;width:100%;max-width:540px}
+.card{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;padding:12px;border-radius:16px;background:rgba(255,255,255,.1);min-height:96px;border:2px solid transparent}
+.card small{font-size:12px;opacity:.78;font-weight:400}
+.card em{font-style:normal;font-size:11px;color:#9ee9ff}
+.card.r2{border-color:rgba(96,165,250,.6)}.card.r3{border-color:rgba(250,204,21,.75);box-shadow:0 0 18px rgba(250,204,21,.25)}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 10px;justify-content:center;font-size:12px;opacity:.85}
+.legend span{display:flex;align-items:center;gap:4px}
+.legend b{width:18px;height:18px;border-radius:50%;color:#0b1220;display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+.mapwrap{width:100%;max-width:420px;flex:1 1 auto !important;min-height:200px;overflow-y:auto;border-radius:16px;background:rgba(255,255,255,.04)}
+.pegmap{width:100%;height:auto;display:block}
+.mapnode{cursor:pointer}
+.mappulse{animation:mp 1.2s ease-in-out infinite;stroke-width:2}
+@keyframes mp{50%{opacity:.2}}
+.bag{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:6px;width:100%;max-width:560px}
+.bagitem{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;background:rgba(255,255,255,.07);border-radius:12px;padding:8px 10px;font-size:13px}
+.bagitem i{width:12px;height:12px;border-radius:50%}
+.bagitem small{opacity:.7;font-size:11px}
+.shoprow{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;max-width:520px;background:rgba(255,255,255,.07);border-radius:14px;padding:8px 12px;text-align:left}
+.shoprow small{display:block;opacity:.7;font-size:12px}
+.shoprow button{flex:none;min-height:40px;font-size:14px;padding:4px 12px}
+.sold{opacity:.5;font-size:13px;flex:none}
 </style>
 <div id="pegModal" class="modal hidden" role="dialog" aria-label="深海彈珠冒險">
   <div class="panel">
@@ -332,11 +410,12 @@ create policy &quot;rooms_update&quot; on public.rooms
     </div>
     <div class="pegbody">
       <section id="pegSetup" class="pegsetup">
-        <p style="margin:0;opacity:.85">瞄準後放開發射彈珠，每碰到一顆釘子就累積傷害，彈珠掉出底部時一次打向最前面的敵人。打贏一場就能選新彈珠、遺物或回血。連打 4 場（最後一場是 Boss）！</p>
+        <p style="margin:0;opacity:.85">彈珠台 Roguelike 冒險：瞄準後發射彈珠，每碰到一顆釘子就累積傷害，彈珠掉出底部時一次打向敵人。穿越三個章節的分岔地圖，沿路收集彈珠、升級、遺物，打倒每章的 Boss！</p>
         <ul style="margin:0;padding-left:18px;font-size:14px;opacity:.85;display:grid;gap:3px">
-          <li><b style="color:#8fd3ff">藍釘</b>一般傷害　<b style="color:#ffd84a">金釘</b>暴擊：這一發改用暴擊傷害</li>
-          <li><b style="color:#6dff9b">綠釘</b>刷新：打完後整個彈珠台恢復　<b>黑釘</b>炸彈：碰兩次會爆炸 +20 傷害</li>
-          <li>被碰過的釘子在這一發結束後會消失</li>
+          <li><b style="color:#8fd3ff">藍釘</b>一般　<b style="color:#ffd84a">金釘</b>暴擊　<b style="color:#6dff9b">綠釘</b>刷新彈珠台　<b>黑釘</b>炸彈（碰兩次爆炸）</li>
+          <li><b style="color:#ffc93c">$ 釘</b>沙錢　<b style="color:#5eead4">雙圈釘</b>要碰兩次　<b style="color:#ff8fd0">粉紅淚滴</b>人魚之淚（很少見）</li>
+          <li>地圖節點：戰鬥、精英、事件、商店、寶箱、營地、Boss</li>
+          <li>電腦：滑鼠瞄準、點一下發射。手機：左右拖曳或按 ◀ ▶ 微調，按「發射」</li>
         </ul>
         <h3>押注</h3>
         <div class="curs" id="pegCurs" role="radiogroup" aria-label="押注資源"></div>
@@ -344,18 +423,19 @@ create policy &quot;rooms_update&quot; on public.rooms
           <input id="pegAmount" type="number" min="1" step="1" inputmode="numeric" aria-label="押注數量" style="max-width:160px">
           <span id="pegHave" style="font-size:14px;opacity:.75"></span>
         </div>
-        <h3>收手可以拿回（押注 ×）</h3>
+        <h3>收手可以拿回（押注 × 倍率）</h3>
         <div class="payrow" id="pegPay"></div>
-        <p style="margin:0;font-size:13px;opacity:.7">每打贏一場都可以選擇收手帶走獎勵，或繼續挑戰更高倍數；中途落敗會輸掉押注。押注與獎勵都是兩人共用的資源。</p>
+        <p style="margin:0;font-size:13px;opacity:.7">每打贏一場戰鬥倍率就會上升（一般 +0.08、精英 +0.2、Boss +0.4，最高 ×5）。在營地或打倒 Boss 後可以收手帶走，中途落敗會輸掉押注。押注與獎勵都是兩人共用的資源。</p>
         <button id="pegStart" class="primary" style="min-height:52px;font-size:18px">押注並開始</button>
         <p id="pegMsg" class="msg hidden"></p>
       </section>
       <section id="pegPlay" class="hidden" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:8px">
         <div class="peginfo" id="pegInfo"></div>
         <div id="pegStage">
-          <canvas id="pegCanvas" aria-label="彈珠台：拖曳瞄準，放開發射"></canvas>
+          <canvas id="pegCanvas" aria-label="彈珠台：瞄準後發射"></canvas>
           <div id="pegOverlay" class="overlay hidden"></div>
         </div>
+        <div id="pegControls" class="hidden"></div>
       </section>
     </div>
   </div>
