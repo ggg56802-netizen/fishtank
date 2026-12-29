@@ -270,12 +270,22 @@ import { sfx } from './audio.js';
     $('obsName').textContent = f.name;
     $('obsKind').textContent = `${S.name}・${STAGE_NAMES[f.stage]}`;
     $('obsDesc').textContent = S.desc || (S.school ? '喜歡成群結隊地游' : '喜歡自己慢慢游');
+    const hv = $('obsHarvest');
+    if (S.group === 'sea') {
+      const names = { c: '金幣', p: '珍珠', s: '貝殼', g: '海晶石' };
+      hv.classList.remove('hidden');
+      $('obsHarvestText').textContent = f.ready ? `可以採集了：${names[f.ready.k]} ×${f.ready.v}` : '還在準備中，等牠頭上冒出泡泡';
+      $('obsHarvestBtn').disabled = !f.ready;
+    } else {
+      hv.classList.add('hidden');
+    }
     $('obsBars').replaceChildren(
       bar('飽食', f.full, '#ffb347'),
       bar('心情', f.mood, '#ff7aa8'),
       bar('成長', f.stage === 2 ? 100 : f.growth * 100, '#5fe0a0'));
   }
   $('obsClose').addEventListener('click', closeObserve);
+  $('obsHarvestBtn').addEventListener('click', () => { if (focus) engine?.dispatch({ type: 'harvest', id: focus }); });
   $('renameForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const label = $('renameInput').value.trim().slice(0, 8);
@@ -338,7 +348,7 @@ import { sfx } from './audio.js';
       if (eng.state) {
         const f = renderer.hitFish(eng.state, p.x, p.y);
         hover = f ? f.id : null;
-        const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops);
+        const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops) || renderer.hitHarvest(eng.state, p.x, p.y);
         canvas.style.cursor = d || (f && tool !== 'scrub') ? 'pointer' : tool === 'scrub' ? 'none' : 'crosshair';
       }
       if (dragging && tool === 'scrub') {
@@ -354,8 +364,11 @@ import { sfx } from './audio.js';
       eng.sendCursor(p.x, p.y, TOOL_LABEL[tool]);
       const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops);
       if (d) { eng.dispatch({ type: 'collect', id: d.id }); return; }
+      const hv = renderer.hitHarvest(eng.state, p.x, p.y);
+      if (hv) { eng.dispatch({ type: 'harvest', id: hv.id }); return; }
       if (tool !== 'scrub') {
         const f = renderer.hitFish(eng.state, p.x, p.y);
+        if (f && f.ready) { eng.dispatch({ type: 'harvest', id: f.id }); return; }
         if (f) { openObserve(f.id); return; }
       }
       if (tool === 'feed' || tool === 'premium') eng.dispatch({ type: 'feed', x: p.x, y: p.y, premium: tool === 'premium' });
@@ -407,7 +420,9 @@ import { sfx } from './audio.js';
     return Object.entries(SPECIES).filter(([, S]) => filter(S)).map(([id, S]) => row({
       icon: h('span', { class: 'ic', style: `background:${S.body};box-shadow:inset 0 0 0 4px ${S.fin};border-radius:50%` }),
       title: S.name,
-      sub: `${S.desc ? S.desc + '・' : ''}每次產出約 ${S.coin} 金幣${S.group === 'sea' ? '，常掉貝殼' : ''}`,
+      sub: S.group === 'sea'
+        ? `${S.desc ? S.desc + '・' : ''}不會自己掉資源，頭上冒出泡泡時點牠採集（多為貝殼）`
+        : `${S.desc ? S.desc + '・' : ''}每次產出約 ${S.coin} 金幣`,
       label: `購買 ${S.cost} 金幣`, can: s.coins >= S.cost && s.fish.length < MAX_FISH, onclick: () => buy('fish', id),
     }));
   }

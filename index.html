@@ -190,6 +190,8 @@ create policy &quot;rooms_update&quot; on public.rooms
 #renameForm{display:flex;gap:6px}
 #renameForm input{min-height:42px;padding:6px 10px}
 #renameForm button{flex:none;min-height:42px;padding:6px 14px}
+.obs-harvest{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:8px 10px;border-radius:14px;background:rgba(255,255,255,.07);font-size:13px;font-weight:700}
+.obs-harvest button{min-height:38px;padding:4px 14px;font-size:14px;flex:none}
 .obs-tip{margin:8px 0 0;font-size:11px;opacity:.55}
 .items .grp{background:none;padding:6px 2px 0;font-size:13px;font-weight:800;opacity:.7}
 #toasts{position:absolute;left:0;right:0;top:12px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;z-index:5;padding:0 12px}
@@ -234,6 +236,10 @@ create policy &quot;rooms_update&quot; on public.rooms
         <button id="obsClose" aria-label="結束觀察">×</button>
       </div>
       <p id="obsDesc"></p>
+      <div class="obs-harvest hidden" id="obsHarvest">
+        <span id="obsHarvestText"></span>
+        <button type="button" id="obsHarvestBtn" class="primary">採集</button>
+      </div>
       <div class="obs-bars" id="obsBars"></div>
       <form id="renameForm">
         <input id="renameInput" maxlength="8" placeholder="幫牠取個新名字" aria-label="新名字" autocomplete="off">
@@ -338,8 +344,8 @@ const SPECIES = {
   shrimp:   { group: 'sea', name: '清潔蝦',   cost: 110, coin: 4,  interval: 17, size: 22, speed: 46, body: '#ff5252', fin: '#ffffff', move: 'crawl', shape: 'shrimp', desc: '專吃沉底殘餌，水不容易髒', helper: 'food' },
   snail:    { group: 'sea', name: '蝸牛',     cost: 85,  coin: 2,  interval: 18, size: 18, speed: 14, body: '#c9a27e', fin: '#8d5a3b', move: 'glass', shape: 'snail', desc: '爬在玻璃上幫忙吃水藻', helper: 'algae' },
   octopus:  { group: 'sea', name: '章魚',     cost: 480, coin: 22, interval: 23, size: 30, speed: 34, body: '#a05cd6', fin: '#d7a6ff', move: 'crawl', shape: 'octopus', desc: '會慢慢變換身體顏色' },
-  ray:      { group: 'sea', name: '魟魚',     cost: 520, coin: 24, interval: 24, size: 40, speed: 40, body: '#6f7f99', fin: '#e8eef6', move: 'swim', shape: 'ray', desc: '像在水裡飛翔，偶爾掉海晶石', big: true },
-  turtle:   { group: 'sea', name: '海龜',     cost: 750, coin: 32, interval: 25, size: 40, speed: 34, body: '#5aa66b', fin: '#8a6a3c', move: 'swim', shape: 'turtle', desc: '慢慢划水，偶爾掉海晶石', big: true },
+  ray:      { group: 'sea', name: '魟魚',     cost: 520, coin: 24, interval: 24, size: 40, speed: 40, body: '#6f7f99', fin: '#e8eef6', move: 'swim', shape: 'ray', desc: '像在水裡飛翔，偶爾採集到海晶石', big: true },
+  turtle:   { group: 'sea', name: '海龜',     cost: 750, coin: 32, interval: 25, size: 40, speed: 34, body: '#5aa66b', fin: '#8a6a3c', move: 'swim', shape: 'turtle', desc: '慢慢划水，偶爾採集到海晶石', big: true },
 };
 
 const STAGE_NAMES = ['幼魚', '成魚', '稀有變異'];
@@ -862,10 +868,16 @@ function step(state, dt, events = []) {
       }
     }
 
-    // 產出金幣／珍珠
+    // 產出資源：魚類自動掉落；海洋生物要等玩家手動採集（採集前不會再累積）
+    const sea = S.group === 'sea';
+    if (sea && f.ready) continue;
     f.timer -= dt * (0.5 + f.mood / 100) * (f.full > 15 ? 1 : 0.3);
     if (f.timer <= 0) {
       f.timer = S.interval * rand(0.8, 1.25);
+      if (sea) {
+        f.ready = rollSeaHarvest(state, f, S);
+        continue;
+      }
       // 掉落物：海晶石（稀有）、珍珠、貝殼（海洋生物較常掉）、金幣
       const gemChance = (f.stage === 2 ? 0.08 : 0) + (S.big ? 0.04 : 0);
       const pearlChance = [0, 0.05, 0.14][f.stage];
@@ -927,6 +939,24 @@ function newAlgae(x, y) {
   };
 }
 
+// 海洋生物的採集內容：貝殼為主，偶爾海晶石或珍珠，其餘為金幣
+function rollSeaHarvest(state, f, S) {
+  const r = Math.random();
+  const gem = (f.stage === 2 ? 0.1 : 0) + (S.big ? 0.06 : 0);
+  const pearl = [0, 0.06, 0.15][f.stage];
+  if (r < gem) return { k: 'g', v: 1 };
+  if (r < gem + pearl) return { k: 'p', v: 1 };
+  if (r < gem + pearl + 0.45) return { k: 's', v: f.stage >= 1 ? 2 : 1 };
+  return { k: 'c', v: Math.max(1, Math.round(S.coin * [0.6, 1.2, 1.8][f.stage] * (1 + state.harmony / 100))) };
+}
+
+const addRes = (state, k, v) => {
+  if (k === 'p') state.pearls += v;
+  else if (k === 's') state.shells += v;
+  else if (k === 'g') state.gems += v;
+  else state.coins += v;
+};
+
 // ---------------- 玩家動作（只由主機套用） ----------------
 function applyAction(state, a, events = []) {
   const t = state.t;
@@ -971,10 +1001,7 @@ function applyAction(state, a, events = []) {
       if (i < 0) break;
       const d = state.drops[i];
       state.drops.splice(i, 1);
-      if (d.k === 'p') state.pearls += d.v;
-      else if (d.k === 's') state.shells += d.v;
-      else if (d.k === 'g') state.gems += d.v;
-      else state.coins += d.v;
+      addRes(state, d.k, d.v);
       state.stats.collected += 1;
       events.push({ type: 'collected', k: d.k, v: d.v, x: d.x, y: d.y, pid: a.pid, color: a.color });
       break;
@@ -1016,6 +1043,17 @@ function applyAction(state, a, events = []) {
     case 'light':
       if (state.ownedLights.includes(a.id)) state.light = a.id;
       break;
+    case 'harvest': {
+      const f = state.fish.find((x) => x.id === a.id);
+      if (!f || !f.ready) break;
+      const { k, v } = f.ready;
+      f.ready = null;
+      addRes(state, k, v);
+      f.mood = clamp(f.mood + 3, 0, 100);
+      state.stats.collected += 1;
+      events.push({ type: 'collected', k, v, x: f.x, y: f.y - 20, pid: a.pid, color: a.color });
+      break;
+    }
     case 'rename': {
       // a.name 是操作的玩家暱稱，新名字放在 a.label
       const f = state.fish.find((x) => x.id === a.id);
@@ -1091,6 +1129,7 @@ function catchUp(state, elapsedSec, events = []) {
     f.full = Math.max(8, f.full - e * 0.02);
     f.mood = clamp(f.mood + (45 - f.mood) * Math.min(1, e / 3600), 0, 100);
     const S = SPECIES[f.sp];
+    if (S.group === 'sea') { if (!f.ready) f.ready = rollSeaHarvest(state, f, S); continue; }
     earned += Math.floor(e / (S.interval * 6)) * Math.max(1, Math.round(S.coin * 0.3));
   }
   // 離線產出：原本的 1/10（上限也從 500 降為 50）
@@ -1110,7 +1149,7 @@ function catchUp(state, elapsedSec, events = []) {
   const mins = Math.round(e / 60);
   events.push({
     type: 'toast',
-    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，魚兒在這段期間產出 ${earned} 金幣，玻璃也長了些水藻`,
+    text: `離開了約 ${mins >= 60 ? Math.round(mins / 60) + ' 小時' : mins + ' 分鐘'}，魚兒在這段期間產出 ${earned} 金幣，玻璃也長了些水藻${state.fish.some((f) => f.ready) ? '；海洋生物頭上有東西等你採集' : ''}`,
     tone: 'info',
   });
   return events;
@@ -1623,6 +1662,7 @@ class Renderer {
       alive.add(f.id);
       const p = this._smooth(f.id, f.x, f.y, dt);
       this._drawFish(ctx, f, p.x, p.y, now, state.night);
+      if (f.ready) this._readyIcon(ctx, f, p.x, p.y, now);
     }
     for (const id of this.disp.keys()) if (!alive.has(id)) this.disp.delete(id);
   }
@@ -2119,59 +2159,94 @@ class Renderer {
       if (d.ttl < 5 && Math.floor(now * 6) % 2 === 0) continue;
       const p = this._smooth(d.id, d.x, d.y, 1 / 60, this.dispD);
       const y = p.y + Math.sin(now * 2.5 + d.x) * 2;
-      if (d.k === 's') {
-        // 貝殼：扇形
-        ctx.save();
-        ctx.translate(p.x, y);
-        ctx.fillStyle = 'rgba(255,220,200,0.35)';
-        ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#ffd1bd';
-        ctx.beginPath();
-        ctx.moveTo(0, 7);
-        ctx.arc(0, 7, 13, Math.PI * 1.15, Math.PI * 1.85);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#e08f74'; ctx.lineWidth = 1.2;
-        for (let i = 0; i < 5; i++) {
-          const a = Math.PI * (1.2 + i * 0.15);
-          ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(Math.cos(a) * 12, 7 + Math.sin(a) * 12); ctx.stroke();
-        }
-        ctx.fillStyle = '#e08f74';
-        ctx.fillRect(-3, 5, 6, 4);
-        ctx.restore();
-      } else if (d.k === 'g') {
-        // 海晶石：發光的菱形水晶
-        const glow = 0.35 + Math.sin(now * 4 + d.x) * 0.15;
-        ctx.fillStyle = `rgba(143,243,255,${glow})`;
-        ctx.beginPath(); ctx.arc(p.x, y, 16, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#5fe3ff';
-        ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 8, y); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 8, y); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#d9fbff';
-        ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 3, y - 1); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 3, y - 1); ctx.closePath(); ctx.fill();
-      } else if (d.k === 'p') {
-        const g = ctx.createRadialGradient(p.x - 3, y - 3, 1, p.x, y, 10);
-        g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.6, '#fde2ff');
-        g.addColorStop(1, '#c9a7e8');
-        ctx.fillStyle = 'rgba(255,230,255,0.35)';
-        ctx.beginPath(); ctx.arc(p.x, y, 14, 0, TAU); ctx.fill();
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(p.x, y, 9, 0, TAU); ctx.fill();
-      } else {
-        ctx.fillStyle = 'rgba(255,215,64,0.3)';
-        ctx.beginPath(); ctx.arc(p.x, y, 15, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#f5b300';
-        ctx.beginPath(); ctx.arc(p.x, y, 10, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#ffd84a';
-        ctx.beginPath(); ctx.arc(p.x, y, 7.5, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#b57f00';
-        ctx.font = 'bold 10px system-ui';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('$', p.x, y + 0.5);
-        ctx.fillStyle = 'rgba(255,255,255,0.8)';
-        ctx.beginPath(); ctx.arc(p.x - 3.5, y - 3.5, 2, 0, TAU); ctx.fill();
+      this._dropIcon(ctx, d.k, p.x, y, now, d.x);
+    }
+  }
+
+  // 海洋生物可以採集時，頭上冒出發光的資源泡泡
+  _readyPos(f, x, y) {
+    const L = SPECIES[f.sp].size * STAGE_SCALE[f.stage];
+    return { x: x - 6, y: y - L - 30 };
+  }
+
+  _readyIcon(ctx, f, x, y, now) {
+    const q = this._readyPos(f, x, y);
+    const bob = Math.sin(now * 3 + x * 0.05) * 3;
+    const pulse = 0.5 + Math.sin(now * 5) * 0.25;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,255,255,${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath(); ctx.arc(q.x, q.y + bob, 19, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    this._dropIcon(ctx, f.ready.k, q.x, q.y + bob, now, x);
+  }
+
+  hitHarvest(state, x, y) {
+    for (const f of state.fish) {
+      if (!f.ready) continue;
+      const p = this.disp.get(f.id) || f;
+      const q = this._readyPos(f, p.x, p.y);
+      if ((q.x - x) ** 2 + (q.y - y) ** 2 < 24 * 24) return f;
+    }
+    return null;
+  }
+
+  // 資源圖示（掉落物與可採集提示共用）
+  _dropIcon(ctx, k, px, y, now, seed = 0) {
+    const p = { x: px };
+    if (k === 's') {
+      // 貝殼：扇形
+      ctx.save();
+      ctx.translate(p.x, y);
+      ctx.fillStyle = 'rgba(255,220,200,0.35)';
+      ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffd1bd';
+      ctx.beginPath();
+      ctx.moveTo(0, 7);
+      ctx.arc(0, 7, 13, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#e08f74'; ctx.lineWidth = 1.2;
+      for (let i = 0; i < 5; i++) {
+        const a = Math.PI * (1.2 + i * 0.15);
+        ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(Math.cos(a) * 12, 7 + Math.sin(a) * 12); ctx.stroke();
       }
+      ctx.fillStyle = '#e08f74';
+      ctx.fillRect(-3, 5, 6, 4);
+      ctx.restore();
+    } else if (k === 'g') {
+      // 海晶石：發光的菱形水晶
+      const glow = 0.35 + Math.sin(now * 4 + seed) * 0.15;
+      ctx.fillStyle = `rgba(143,243,255,${glow})`;
+      ctx.beginPath(); ctx.arc(p.x, y, 16, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#5fe3ff';
+      ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 8, y); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 8, y); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#d9fbff';
+      ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 3, y - 1); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 3, y - 1); ctx.closePath(); ctx.fill();
+    } else if (k === 'p') {
+      const g = ctx.createRadialGradient(p.x - 3, y - 3, 1, p.x, y, 10);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.6, '#fde2ff');
+      g.addColorStop(1, '#c9a7e8');
+      ctx.fillStyle = 'rgba(255,230,255,0.35)';
+      ctx.beginPath(); ctx.arc(p.x, y, 14, 0, TAU); ctx.fill();
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, y, 9, 0, TAU); ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(255,215,64,0.3)';
+      ctx.beginPath(); ctx.arc(p.x, y, 15, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#f5b300';
+      ctx.beginPath(); ctx.arc(p.x, y, 10, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffd84a';
+      ctx.beginPath(); ctx.arc(p.x, y, 7.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#b57f00';
+      ctx.font = 'bold 10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('$', p.x, y + 0.5);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.beginPath(); ctx.arc(p.x - 3.5, y - 3.5, 2, 0, TAU); ctx.fill();
     }
   }
 
@@ -3065,12 +3140,22 @@ const { sfx } = __m_audio;
     $('obsName').textContent = f.name;
     $('obsKind').textContent = `${S.name}・${STAGE_NAMES[f.stage]}`;
     $('obsDesc').textContent = S.desc || (S.school ? '喜歡成群結隊地游' : '喜歡自己慢慢游');
+    const hv = $('obsHarvest');
+    if (S.group === 'sea') {
+      const names = { c: '金幣', p: '珍珠', s: '貝殼', g: '海晶石' };
+      hv.classList.remove('hidden');
+      $('obsHarvestText').textContent = f.ready ? `可以採集了：${names[f.ready.k]} ×${f.ready.v}` : '還在準備中，等牠頭上冒出泡泡';
+      $('obsHarvestBtn').disabled = !f.ready;
+    } else {
+      hv.classList.add('hidden');
+    }
     $('obsBars').replaceChildren(
       bar('飽食', f.full, '#ffb347'),
       bar('心情', f.mood, '#ff7aa8'),
       bar('成長', f.stage === 2 ? 100 : f.growth * 100, '#5fe0a0'));
   }
   $('obsClose').addEventListener('click', closeObserve);
+  $('obsHarvestBtn').addEventListener('click', () => { if (focus) engine?.dispatch({ type: 'harvest', id: focus }); });
   $('renameForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const label = $('renameInput').value.trim().slice(0, 8);
@@ -3133,7 +3218,7 @@ const { sfx } = __m_audio;
       if (eng.state) {
         const f = renderer.hitFish(eng.state, p.x, p.y);
         hover = f ? f.id : null;
-        const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops);
+        const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops) || renderer.hitHarvest(eng.state, p.x, p.y);
         canvas.style.cursor = d || (f && tool !== 'scrub') ? 'pointer' : tool === 'scrub' ? 'none' : 'crosshair';
       }
       if (dragging && tool === 'scrub') {
@@ -3149,8 +3234,11 @@ const { sfx } = __m_audio;
       eng.sendCursor(p.x, p.y, TOOL_LABEL[tool]);
       const d = renderer.hitDrop(eng.state, p.x, p.y, eng.hiddenDrops);
       if (d) { eng.dispatch({ type: 'collect', id: d.id }); return; }
+      const hv = renderer.hitHarvest(eng.state, p.x, p.y);
+      if (hv) { eng.dispatch({ type: 'harvest', id: hv.id }); return; }
       if (tool !== 'scrub') {
         const f = renderer.hitFish(eng.state, p.x, p.y);
+        if (f && f.ready) { eng.dispatch({ type: 'harvest', id: f.id }); return; }
         if (f) { openObserve(f.id); return; }
       }
       if (tool === 'feed' || tool === 'premium') eng.dispatch({ type: 'feed', x: p.x, y: p.y, premium: tool === 'premium' });
@@ -3202,7 +3290,9 @@ const { sfx } = __m_audio;
     return Object.entries(SPECIES).filter(([, S]) => filter(S)).map(([id, S]) => row({
       icon: h('span', { class: 'ic', style: `background:${S.body};box-shadow:inset 0 0 0 4px ${S.fin};border-radius:50%` }),
       title: S.name,
-      sub: `${S.desc ? S.desc + '・' : ''}每次產出約 ${S.coin} 金幣${S.group === 'sea' ? '，常掉貝殼' : ''}`,
+      sub: S.group === 'sea'
+        ? `${S.desc ? S.desc + '・' : ''}不會自己掉資源，頭上冒出泡泡時點牠採集（多為貝殼）`
+        : `${S.desc ? S.desc + '・' : ''}每次產出約 ${S.coin} 金幣`,
       label: `購買 ${S.cost} 金幣`, can: s.coins >= S.cost && s.fish.length < MAX_FISH, onclick: () => buy('fish', id),
     }));
   }

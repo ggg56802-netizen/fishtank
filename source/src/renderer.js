@@ -465,6 +465,7 @@ export class Renderer {
       alive.add(f.id);
       const p = this._smooth(f.id, f.x, f.y, dt);
       this._drawFish(ctx, f, p.x, p.y, now, state.night);
+      if (f.ready) this._readyIcon(ctx, f, p.x, p.y, now);
     }
     for (const id of this.disp.keys()) if (!alive.has(id)) this.disp.delete(id);
   }
@@ -961,59 +962,94 @@ export class Renderer {
       if (d.ttl < 5 && Math.floor(now * 6) % 2 === 0) continue;
       const p = this._smooth(d.id, d.x, d.y, 1 / 60, this.dispD);
       const y = p.y + Math.sin(now * 2.5 + d.x) * 2;
-      if (d.k === 's') {
-        // 貝殼：扇形
-        ctx.save();
-        ctx.translate(p.x, y);
-        ctx.fillStyle = 'rgba(255,220,200,0.35)';
-        ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#ffd1bd';
-        ctx.beginPath();
-        ctx.moveTo(0, 7);
-        ctx.arc(0, 7, 13, Math.PI * 1.15, Math.PI * 1.85);
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = '#e08f74'; ctx.lineWidth = 1.2;
-        for (let i = 0; i < 5; i++) {
-          const a = Math.PI * (1.2 + i * 0.15);
-          ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(Math.cos(a) * 12, 7 + Math.sin(a) * 12); ctx.stroke();
-        }
-        ctx.fillStyle = '#e08f74';
-        ctx.fillRect(-3, 5, 6, 4);
-        ctx.restore();
-      } else if (d.k === 'g') {
-        // 海晶石：發光的菱形水晶
-        const glow = 0.35 + Math.sin(now * 4 + d.x) * 0.15;
-        ctx.fillStyle = `rgba(143,243,255,${glow})`;
-        ctx.beginPath(); ctx.arc(p.x, y, 16, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#5fe3ff';
-        ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 8, y); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 8, y); ctx.closePath(); ctx.fill();
-        ctx.fillStyle = '#d9fbff';
-        ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 3, y - 1); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 3, y - 1); ctx.closePath(); ctx.fill();
-      } else if (d.k === 'p') {
-        const g = ctx.createRadialGradient(p.x - 3, y - 3, 1, p.x, y, 10);
-        g.addColorStop(0, '#ffffff');
-        g.addColorStop(0.6, '#fde2ff');
-        g.addColorStop(1, '#c9a7e8');
-        ctx.fillStyle = 'rgba(255,230,255,0.35)';
-        ctx.beginPath(); ctx.arc(p.x, y, 14, 0, TAU); ctx.fill();
-        ctx.fillStyle = g;
-        ctx.beginPath(); ctx.arc(p.x, y, 9, 0, TAU); ctx.fill();
-      } else {
-        ctx.fillStyle = 'rgba(255,215,64,0.3)';
-        ctx.beginPath(); ctx.arc(p.x, y, 15, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#f5b300';
-        ctx.beginPath(); ctx.arc(p.x, y, 10, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#ffd84a';
-        ctx.beginPath(); ctx.arc(p.x, y, 7.5, 0, TAU); ctx.fill();
-        ctx.fillStyle = '#b57f00';
-        ctx.font = 'bold 10px system-ui';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText('$', p.x, y + 0.5);
-        ctx.fillStyle = 'rgba(255,255,255,0.8)';
-        ctx.beginPath(); ctx.arc(p.x - 3.5, y - 3.5, 2, 0, TAU); ctx.fill();
+      this._dropIcon(ctx, d.k, p.x, y, now, d.x);
+    }
+  }
+
+  // 海洋生物可以採集時，頭上冒出發光的資源泡泡
+  _readyPos(f, x, y) {
+    const L = SPECIES[f.sp].size * STAGE_SCALE[f.stage];
+    return { x: x - 6, y: y - L - 30 };
+  }
+
+  _readyIcon(ctx, f, x, y, now) {
+    const q = this._readyPos(f, x, y);
+    const bob = Math.sin(now * 3 + x * 0.05) * 3;
+    const pulse = 0.5 + Math.sin(now * 5) * 0.25;
+    ctx.save();
+    ctx.strokeStyle = `rgba(255,255,255,${pulse})`;
+    ctx.lineWidth = 2;
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    ctx.beginPath(); ctx.arc(q.x, q.y + bob, 19, 0, TAU); ctx.fill(); ctx.stroke();
+    ctx.restore();
+    this._dropIcon(ctx, f.ready.k, q.x, q.y + bob, now, x);
+  }
+
+  hitHarvest(state, x, y) {
+    for (const f of state.fish) {
+      if (!f.ready) continue;
+      const p = this.disp.get(f.id) || f;
+      const q = this._readyPos(f, p.x, p.y);
+      if ((q.x - x) ** 2 + (q.y - y) ** 2 < 24 * 24) return f;
+    }
+    return null;
+  }
+
+  // 資源圖示（掉落物與可採集提示共用）
+  _dropIcon(ctx, k, px, y, now, seed = 0) {
+    const p = { x: px };
+    if (k === 's') {
+      // 貝殼：扇形
+      ctx.save();
+      ctx.translate(p.x, y);
+      ctx.fillStyle = 'rgba(255,220,200,0.35)';
+      ctx.beginPath(); ctx.arc(0, 0, 14, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffd1bd';
+      ctx.beginPath();
+      ctx.moveTo(0, 7);
+      ctx.arc(0, 7, 13, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#e08f74'; ctx.lineWidth = 1.2;
+      for (let i = 0; i < 5; i++) {
+        const a = Math.PI * (1.2 + i * 0.15);
+        ctx.beginPath(); ctx.moveTo(0, 7); ctx.lineTo(Math.cos(a) * 12, 7 + Math.sin(a) * 12); ctx.stroke();
       }
+      ctx.fillStyle = '#e08f74';
+      ctx.fillRect(-3, 5, 6, 4);
+      ctx.restore();
+    } else if (k === 'g') {
+      // 海晶石：發光的菱形水晶
+      const glow = 0.35 + Math.sin(now * 4 + seed) * 0.15;
+      ctx.fillStyle = `rgba(143,243,255,${glow})`;
+      ctx.beginPath(); ctx.arc(p.x, y, 16, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#5fe3ff';
+      ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 8, y); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 8, y); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#d9fbff';
+      ctx.beginPath(); ctx.moveTo(p.x, y - 12); ctx.lineTo(p.x + 3, y - 1); ctx.lineTo(p.x, y + 12); ctx.lineTo(p.x - 3, y - 1); ctx.closePath(); ctx.fill();
+    } else if (k === 'p') {
+      const g = ctx.createRadialGradient(p.x - 3, y - 3, 1, p.x, y, 10);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.6, '#fde2ff');
+      g.addColorStop(1, '#c9a7e8');
+      ctx.fillStyle = 'rgba(255,230,255,0.35)';
+      ctx.beginPath(); ctx.arc(p.x, y, 14, 0, TAU); ctx.fill();
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, y, 9, 0, TAU); ctx.fill();
+    } else {
+      ctx.fillStyle = 'rgba(255,215,64,0.3)';
+      ctx.beginPath(); ctx.arc(p.x, y, 15, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#f5b300';
+      ctx.beginPath(); ctx.arc(p.x, y, 10, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffd84a';
+      ctx.beginPath(); ctx.arc(p.x, y, 7.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#b57f00';
+      ctx.font = 'bold 10px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('$', p.x, y + 0.5);
+      ctx.fillStyle = 'rgba(255,255,255,0.8)';
+      ctx.beginPath(); ctx.arc(p.x - 3.5, y - 3.5, 2, 0, TAU); ctx.fill();
     }
   }
 

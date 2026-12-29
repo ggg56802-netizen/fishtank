@@ -190,6 +190,8 @@ create policy &quot;rooms_update&quot; on public.rooms
 #renameForm{display:flex;gap:6px}
 #renameForm input{min-height:42px;padding:6px 10px}
 #renameForm button{flex:none;min-height:42px;padding:6px 14px}
+.obs-harvest{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;padding:8px 10px;border-radius:14px;background:rgba(255,255,255,.07);font-size:13px;font-weight:700}
+.obs-harvest button{min-height:38px;padding:4px 14px;font-size:14px;flex:none}
 .obs-tip{margin:8px 0 0;font-size:11px;opacity:.55}
 .items .grp{background:none;padding:6px 2px 0;font-size:13px;font-weight:800;opacity:.7}
 #toasts{position:absolute;left:0;right:0;top:12px;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none;z-index:5;padding:0 12px}
@@ -234,6 +236,10 @@ create policy &quot;rooms_update&quot; on public.rooms
         <button id="obsClose" aria-label="結束觀察">×</button>
       </div>
       <p id="obsDesc"></p>
+      <div class="obs-harvest hidden" id="obsHarvest">
+        <span id="obsHarvestText"></span>
+        <button type="button" id="obsHarvestBtn" class="primary">採集</button>
+      </div>
       <div class="obs-bars" id="obsBars"></div>
       <form id="renameForm">
         <input id="renameInput" maxlength="8" placeholder="幫牠取個新名字" aria-label="新名字" autocomplete="off">

@@ -28,8 +28,8 @@ export const SPECIES = {
   shrimp:   { group: 'sea', name: '清潔蝦',   cost: 110, coin: 4,  interval: 17, size: 22, speed: 46, body: '#ff5252', fin: '#ffffff', move: 'crawl', shape: 'shrimp', desc: '專吃沉底殘餌，水不容易髒', helper: 'food' },
   snail:    { group: 'sea', name: '蝸牛',     cost: 85,  coin: 2,  interval: 18, size: 18, speed: 14, body: '#c9a27e', fin: '#8d5a3b', move: 'glass', shape: 'snail', desc: '爬在玻璃上幫忙吃水藻', helper: 'algae' },
   octopus:  { group: 'sea', name: '章魚',     cost: 480, coin: 22, interval: 23, size: 30, speed: 34, body: '#a05cd6', fin: '#d7a6ff', move: 'crawl', shape: 'octopus', desc: '會慢慢變換身體顏色' },
-  ray:      { group: 'sea', name: '魟魚',     cost: 520, coin: 24, interval: 24, size: 40, speed: 40, body: '#6f7f99', fin: '#e8eef6', move: 'swim', shape: 'ray', desc: '像在水裡飛翔，偶爾掉海晶石', big: true },
-  turtle:   { group: 'sea', name: '海龜',     cost: 750, coin: 32, interval: 25, size: 40, speed: 34, body: '#5aa66b', fin: '#8a6a3c', move: 'swim', shape: 'turtle', desc: '慢慢划水，偶爾掉海晶石', big: true },
+  ray:      { group: 'sea', name: '魟魚',     cost: 520, coin: 24, interval: 24, size: 40, speed: 40, body: '#6f7f99', fin: '#e8eef6', move: 'swim', shape: 'ray', desc: '像在水裡飛翔，偶爾採集到海晶石', big: true },
+  turtle:   { group: 'sea', name: '海龜',     cost: 750, coin: 32, interval: 25, size: 40, speed: 34, body: '#5aa66b', fin: '#8a6a3c', move: 'swim', shape: 'turtle', desc: '慢慢划水，偶爾採集到海晶石', big: true },
 };
 
 export const STAGE_NAMES = ['幼魚', '成魚', '稀有變異'];
