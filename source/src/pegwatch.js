@@ -127,11 +127,15 @@ export class PegWatch extends PegDraw {
     });
     this.pegs = (Array.isArray(g.pegs) ? g.pegs : []).slice(0, 400).map(([x, y, c]) => {
       c = str(c, 6);
-      return { x: num(x), y: num(y), r: 8, type: c[0] || 'n', hit: c.includes('h'), hp: c.includes('2') ? 2 : 1, bombHits: c.includes('!') ? 1 : 0, gone: false };
+      return { x: num(x), y: num(y), r: c[0] === 'u' ? 13 : 8, type: c[0] || 'n', hit: c.includes('h'), hp: c.includes('2') ? 2 : 1, bombHits: c.includes('!') ? 1 : 0, flash: c.includes('f') ? 0.1 : 0, gone: false };
     });
     this.rocks = (Array.isArray(g.rocks) ? g.rocks : []).slice(0, 12).map(([x, y, r]) => ({ x: num(x), y: num(y), r: num(r, 15) }));
     const orb = ORBS[g.orb] ? g.orb : 'stone';
-    this.shot = { O: { id: orb }, crit: !!g.crit };
+    this.shot = { O: { id: orb }, crit: !!g.crit, hits: num(g.combo), caught: !!g.cg, tide: !!g.td };
+    this.bucket = { x: num(g.bk, BW / 2), w: 84 };
+    this.tidePct = Math.max(0, Math.min(1, num(g.tide)));
+    this.tideArmed = !!g.ta;
+    if (num(g.sh) > (this.shake || 0)) this.shake = num(g.sh);
     this.current = ORBS[g.cur] ? { id: g.cur } : null;
     const nb = (Array.isArray(g.balls) ? g.balls : []).slice(0, 20);
     if (nb.length !== this.balls.length) this.balls = nb.map(([x, y, r]) => ({ x: num(x), y: num(y), r: num(r, 8), tx: num(x), ty: num(y) }));
@@ -147,6 +151,7 @@ export class PegWatch extends PegDraw {
     for (const b of this.balls) { const k = Math.min(1, dt * 14); b.x += (b.tx - b.x) * k; b.y += (b.ty - b.y) * k; }
     for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);
     this.hurt = Math.max(0, (this.hurt || 0) - dt);
+    this.shake = Math.max(0, (this.shake || 0) - dt);
     for (const t of this.texts) t.t += dt;
     this.texts = this.texts.filter((t) => t.t < 1.2);
   }

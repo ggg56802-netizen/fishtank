@@ -124,6 +124,49 @@ class Sfx {
     this._tone({ type: 'square', f0: 560, f1: 380, dur: 0.22, vol: 0.12, delay: 0.17 });
   }
 
+  // 彈珠冒險：碰釘子音階越碰越高（五聲音階）
+  peg(n = 1) {
+    if (!this._ok()) return;
+    const now = performance.now();
+    if (now - (this._pegT || 0) < 28) return;
+    this._pegT = now;
+    const scale = [0, 2, 4, 7, 9];
+    const i = Math.min(n - 1, 24);
+    const semi = scale[i % 5] + 12 * Math.floor(i / 5);
+    const f = 392 * Math.pow(2, semi / 12);
+    this._tone({ type: 'sine', f0: f, f1: f * 1.02, dur: 0.14, vol: 0.09 });
+  }
+
+  bump(n = 1) {
+    if (!this._ok()) return;
+    const f = 220 + Math.min(n, 40) * 12;
+    this._tone({ type: 'triangle', f0: f, f1: f * 2.2, dur: 0.12, vol: 0.13 });
+  }
+
+  boom() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.35, vol: 0.3, freq: 300, q: 0.7, type: 'lowpass' });
+    this._tone({ type: 'sine', f0: 140, f1: 40, dur: 0.35, vol: 0.25 });
+  }
+
+  combo(mult = 1.2) {
+    if (!this._ok()) return;
+    const base = mult >= 2 ? 784 : mult >= 1.5 ? 659 : 523;
+    [0, 4, 7, 12].forEach((s, i) => this._tone({ type: 'square', f0: base * Math.pow(2, s / 12), dur: 0.12, vol: 0.06, delay: i * 0.05 }));
+  }
+
+  tide() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.8, vol: 0.12, freq: 900, q: 0.5, type: 'bandpass' });
+    [523, 659, 784, 1047].forEach((f, i) => this._tone({ f0: f, dur: 0.4, vol: 0.08, delay: 0.1 + i * 0.07 }));
+  }
+
+  roar() {
+    if (!this._ok()) return;
+    this._tone({ type: 'sawtooth', f0: 110, f1: 70, dur: 0.6, vol: 0.14 });
+    this._noise({ dur: 0.5, vol: 0.15, freq: 500, q: 1, type: 'lowpass' });
+  }
+
   chime() {
     if (!this._ok()) return;
     [784, 988, 1175].forEach((f, i) => this._tone({ f0: f, dur: 0.5, vol: 0.1, delay: i * 0.1 }));

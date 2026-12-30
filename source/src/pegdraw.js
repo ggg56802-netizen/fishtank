@@ -21,6 +21,7 @@ export class PegDraw {
     if (!this.foes) return;
     ctx.translate(this.ox, this.oy);
     ctx.scale(this.sc, this.sc);
+    if (this.shake > 0) { const k = Math.min(1, this.shake) * 9; ctx.translate((Math.random() - 0.5) * k, (Math.random() - 0.5) * k); }
     ctx.save();
     ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(0, 0, BW, BH, 18); else ctx.rect(0, 0, BW, BH); ctx.clip();
 
@@ -254,6 +255,7 @@ export class PegDraw {
     const COL = { n: '#8fd3ff', c: '#ffd84a', r: '#6dff9b', b: '#2b2f38', g: '#ffc93c', d: '#5eead4', k: '#111318' };
     for (const p of this.pegs) {
       if (p.gone) continue;
+      if (p.type === 'u') { this._bumperDraw(ctx, p, now); continue; }
       ctx.globalAlpha = p.hit && p.type !== 'b' && !(p.type === 'd' && p.hp > 1) ? 0.35 : 1;
       if (p.type === 't') {
         ctx.fillStyle = `rgba(255,143,208,${0.3 + Math.sin(now * 5) * 0.15})`;
@@ -289,6 +291,24 @@ export class PegDraw {
     }
     ctx.globalAlpha = 1;
 
+    // 貝殼回收桶
+    const bx = this.bucket?.x ?? BW / 2, bw = this.bucket?.w ?? 84;
+    ctx.fillStyle = 'rgba(255,224,138,0.18)';
+    ctx.fillRect(bx - bw / 2, BH - 40, bw, 40);
+    ctx.fillStyle = '#f5c98a';
+    ctx.beginPath(); ctx.moveTo(bx - bw / 2, BH - 18); ctx.quadraticCurveTo(bx, BH + 14, bx + bw / 2, BH - 18); ctx.lineTo(bx + bw / 2 - 6, BH - 14); ctx.quadraticCurveTo(bx, BH + 4, bx - bw / 2 + 6, BH - 14); ctx.fill();
+    ctx.strokeStyle = '#c98b4a'; ctx.lineWidth = 2;
+    for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(bx, BH + 2); ctx.lineTo(bx + i * bw / 6, BH - 16); ctx.stroke(); }
+
+    // 潮汐能量條
+    const tp = this.tidePct ?? 0;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(16, STRIP + 10, 120, 10);
+    ctx.fillStyle = this.tideArmed ? '#f472b6' : tp >= 1 ? `hsl(195,90%,${60 + Math.sin(now * 8) * 15}%)` : '#38bdf8';
+    ctx.fillRect(16, STRIP + 10, 120 * (this.tideArmed ? 1 : tp), 10);
+    ctx.font = '700 11px system-ui'; ctx.textAlign = 'left'; ctx.fillStyle = '#e0f2fe';
+    ctx.fillText(this.tideArmed ? '🌊 潮汐準備好了：這一發 ×2・全體' : tp >= 1 ? '🌊 潮汐能量滿了！按「潮汐」' : '潮汐能量', 16, STRIP + 34);
+
     ctx.fillStyle = '#d9c08a';
     ctx.beginPath(); ctx.arc(LX, LY - 6, 16, 0, Math.PI); ctx.fill();
     if (this.mode === 'aim' && this.current) {
@@ -305,7 +325,31 @@ export class PegDraw {
       ctx.textAlign = 'right';
       ctx.fillStyle = this.shot.crit ? '#ffd84a' : '#ffffff';
       ctx.fillText(`${this.shot.crit ? '暴擊 ' : ''}${dmg}`, BW - 16, STRIP + 34);
+      const hits = this.shot.hits ?? this.comboHits ?? 0;
+      if (hits >= 3) {
+        const big = hits >= 40 ? 34 : hits >= 25 ? 30 : hits >= 15 ? 26 : 20;
+        ctx.font = `900 ${big}px "M PLUS Rounded 1c", system-ui`;
+        ctx.fillStyle = hits >= 40 ? '#f472b6' : hits >= 25 ? '#fb923c' : hits >= 15 ? '#fde047' : '#bae6fd';
+        ctx.fillText(`${hits} 連擊`, BW - 16, STRIP + 34 + big + 4);
+      }
+      const tags = [this.shot.caught && '接住 ×1.5', this.shot.tide && '潮汐 ×2'].filter(Boolean);
+      if (tags.length) { ctx.font = '800 14px system-ui'; ctx.fillStyle = '#ffe08a'; ctx.fillText(tags.join('・'), BW - 16, STRIP + 100); }
     }
+  }
+
+  _bumperDraw(ctx, p, now) {
+    const pulse = p.flash > 0 ? 5 : Math.sin(now * 3 + p.x) * 1.5;
+    ctx.fillStyle = p.flash > 0 ? 'rgba(240,171,252,0.55)' : 'rgba(240,171,252,0.2)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 6 + pulse, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#f0abfc'; ctx.lineWidth = 2;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * TAU + now * 0.6;
+      ctx.beginPath(); ctx.moveTo(p.x + Math.cos(a) * p.r, p.y + Math.sin(a) * p.r); ctx.lineTo(p.x + Math.cos(a) * (p.r + 6), p.y + Math.sin(a) * (p.r + 6)); ctx.stroke();
+    }
+    ctx.fillStyle = p.flash > 0 ? '#ffffff' : '#c026d3';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(p.x - 4, p.y - 2, 2.4, 0, TAU); ctx.arc(p.x + 4, p.y - 2, 2.4, 0, TAU); ctx.fill();
   }
 
   _orb(ctx, x, y, id, r = 8) {

@@ -370,7 +370,15 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #pegStage,#watchStage{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden}
 #watchCanvas{position:absolute;inset:0;width:100%;height:100%}
 #pegCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-#pegControls{display:grid;grid-template-columns:56px 56px 1fr 1.6fr;gap:8px;flex:none}
+#pegControls{display:grid;grid-template-columns:52px 52px 1fr 64px 1.5fr;gap:8px;flex:none}
+#pegControls .pc-tide{font-size:16px;padding:0;background:#0c4a6e;color:#bae6fd}
+#pegControls button{white-space:nowrap;overflow:hidden}
+@media (max-width:760px){#pegControls{grid-template-columns:44px 44px 1fr 54px 1.3fr;gap:6px}#pegControls button{font-size:15px;padding:0 4px}#pegControls .pc-tide{font-size:13px}}
+#pegControls .pc-tide.ready{background:#0ea5e9;color:#fff;animation:tidepulse 1s ease-in-out infinite}
+@keyframes tidepulse{50%{box-shadow:0 0 0 4px rgba(56,189,248,.45)}}
+.pegrec{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px}
+.pegrec div{background:rgba(255,255,255,.06);border-radius:10px;padding:6px 10px}
+.pegrec b{display:block;font-size:16px;color:#fde047}
 #pegControls button{min-height:52px;font-size:18px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 #pegControls .pc-fire{font-size:20px}
 .pegsetup{overflow-y:auto;display:grid;gap:12px;font-size:15px}
@@ -430,9 +438,16 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         <ul style="margin:0;padding-left:18px;font-size:14px;opacity:.85;display:grid;gap:3px">
           <li><b style="color:#8fd3ff">藍釘</b>一般　<b style="color:#ffd84a">金釘</b>暴擊　<b style="color:#6dff9b">綠釘</b>刷新彈珠台　<b>黑釘</b>炸彈（碰兩次爆炸）</li>
           <li><b style="color:#ffc93c">$ 釘</b>沙錢　<b style="color:#5eead4">雙圈釘</b>要碰兩次　<b style="color:#ff8fd0">粉紅淚滴</b>人魚之淚（很少見）</li>
+          <li><b style="color:#f0abfc">紫色海膽</b>彈跳墊：不會消失，撞到會加速彈開，每撞一次都算連擊</li>
+          <li><b>連擊</b>：一發碰 15／25／40 顆，傷害 ×1.2／×1.5／×2</li>
+          <li>底部的<b style="color:#f5c98a">貝殼桶</b>會左右移動：接住彈珠 → 這一發 ×1.5，而且彈珠回到手上</li>
+          <li><b style="color:#38bdf8">潮汐能量</b>：碰釘子會累積，集滿按 🌊 讓下一發 ×2 並打全體敵人</li>
+          <li>第二章起有些釘子會左右漂動；Boss 血剩一半會暴怒</li>
           <li>地圖節點：戰鬥、精英、事件、商店、寶箱、營地、Boss</li>
           <li>電腦：滑鼠瞄準、點一下發射。手機：左右拖曳或按 ◀ ▶ 微調，按「發射」</li>
         </ul>
+        <h3>房間紀錄</h3>
+        <div class="pegrec" id="pegRec"></div>
         <h3>押注</h3>
         <div class="curs" id="pegCurs" role="radiogroup" aria-label="押注資源"></div>
         <div style="display:flex;gap:8px;align-items:center">
@@ -477,7 +492,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 // ===== constants.js =====
 const __m_constants = (() => {
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-const VERSION = '2026.12.30-1';
+const VERSION = '2026.12.30-2';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
@@ -728,6 +743,49 @@ class Sfx {
     this._tone({ type: 'square', f0: 560, f1: 380, dur: 0.22, vol: 0.12, delay: 0.17 });
   }
 
+  // 彈珠冒險：碰釘子音階越碰越高（五聲音階）
+  peg(n = 1) {
+    if (!this._ok()) return;
+    const now = performance.now();
+    if (now - (this._pegT || 0) < 28) return;
+    this._pegT = now;
+    const scale = [0, 2, 4, 7, 9];
+    const i = Math.min(n - 1, 24);
+    const semi = scale[i % 5] + 12 * Math.floor(i / 5);
+    const f = 392 * Math.pow(2, semi / 12);
+    this._tone({ type: 'sine', f0: f, f1: f * 1.02, dur: 0.14, vol: 0.09 });
+  }
+
+  bump(n = 1) {
+    if (!this._ok()) return;
+    const f = 220 + Math.min(n, 40) * 12;
+    this._tone({ type: 'triangle', f0: f, f1: f * 2.2, dur: 0.12, vol: 0.13 });
+  }
+
+  boom() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.35, vol: 0.3, freq: 300, q: 0.7, type: 'lowpass' });
+    this._tone({ type: 'sine', f0: 140, f1: 40, dur: 0.35, vol: 0.25 });
+  }
+
+  combo(mult = 1.2) {
+    if (!this._ok()) return;
+    const base = mult >= 2 ? 784 : mult >= 1.5 ? 659 : 523;
+    [0, 4, 7, 12].forEach((s, i) => this._tone({ type: 'square', f0: base * Math.pow(2, s / 12), dur: 0.12, vol: 0.06, delay: i * 0.05 }));
+  }
+
+  tide() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.8, vol: 0.12, freq: 900, q: 0.5, type: 'bandpass' });
+    [523, 659, 784, 1047].forEach((f, i) => this._tone({ f0: f, dur: 0.4, vol: 0.08, delay: 0.1 + i * 0.07 }));
+  }
+
+  roar() {
+    if (!this._ok()) return;
+    this._tone({ type: 'sawtooth', f0: 110, f1: 70, dur: 0.6, vol: 0.14 });
+    this._noise({ dur: 0.5, vol: 0.15, freq: 500, q: 1, type: 'lowpass' });
+  }
+
   chime() {
     if (!this._ok()) return;
     [784, 988, 1175].forEach((f, i) => this._tone({ f0: f, dur: 0.5, vol: 0.1, delay: i * 0.1 }));
@@ -828,6 +886,7 @@ function normalizeState(s) {
   out.feedLog = out.feedLog || {};
   out.scrubLog = out.scrubLog || {};
   if (!out.bets || typeof out.bets !== 'object') out.bets = {};
+  if (!out.pegBest || typeof out.pegBest !== 'object') out.pegBest = {};
   if (!out.accessories || typeof out.accessories !== 'object') out.accessories = {};
   out.tears = Number(out.tears) || 0;
   return out;
@@ -1340,6 +1399,17 @@ function applyAction(state, a, events = []) {
         events.push({ type: 'toast', text: `${a.name || '玩家'} 幫「${f.name}」取了新名字：${label}`, tone: 'good' });
         f.name = label;
       }
+      break;
+    }
+    case 'pegRecord': {
+      // 彈珠冒險的房間紀錄：最高單發傷害、最高連擊、最遠章節、最高倍率
+      const caps = { dmg: 999999, combo: 999, act: 4, mult: 5 };
+      const v = Number(a.value);
+      if (!caps[a.kind] || !Number.isFinite(v) || v <= 0) break;
+      const val = Math.min(caps[a.kind], Math.round(v * 100) / 100);
+      state.pegBest ||= {};
+      if (val <= (state.pegBest[a.kind]?.v || 0)) break;
+      state.pegBest[a.kind] = { v: val, by: String(a.who || a.name || '玩家').slice(0, 12) };
       break;
     }
     case 'assist': {
@@ -4094,6 +4164,7 @@ class PegDraw {
     if (!this.foes) return;
     ctx.translate(this.ox, this.oy);
     ctx.scale(this.sc, this.sc);
+    if (this.shake > 0) { const k = Math.min(1, this.shake) * 9; ctx.translate((Math.random() - 0.5) * k, (Math.random() - 0.5) * k); }
     ctx.save();
     ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(0, 0, BW, BH, 18); else ctx.rect(0, 0, BW, BH); ctx.clip();
 
@@ -4327,6 +4398,7 @@ class PegDraw {
     const COL = { n: '#8fd3ff', c: '#ffd84a', r: '#6dff9b', b: '#2b2f38', g: '#ffc93c', d: '#5eead4', k: '#111318' };
     for (const p of this.pegs) {
       if (p.gone) continue;
+      if (p.type === 'u') { this._bumperDraw(ctx, p, now); continue; }
       ctx.globalAlpha = p.hit && p.type !== 'b' && !(p.type === 'd' && p.hp > 1) ? 0.35 : 1;
       if (p.type === 't') {
         ctx.fillStyle = `rgba(255,143,208,${0.3 + Math.sin(now * 5) * 0.15})`;
@@ -4362,6 +4434,24 @@ class PegDraw {
     }
     ctx.globalAlpha = 1;
 
+    // 貝殼回收桶
+    const bx = this.bucket?.x ?? BW / 2, bw = this.bucket?.w ?? 84;
+    ctx.fillStyle = 'rgba(255,224,138,0.18)';
+    ctx.fillRect(bx - bw / 2, BH - 40, bw, 40);
+    ctx.fillStyle = '#f5c98a';
+    ctx.beginPath(); ctx.moveTo(bx - bw / 2, BH - 18); ctx.quadraticCurveTo(bx, BH + 14, bx + bw / 2, BH - 18); ctx.lineTo(bx + bw / 2 - 6, BH - 14); ctx.quadraticCurveTo(bx, BH + 4, bx - bw / 2 + 6, BH - 14); ctx.fill();
+    ctx.strokeStyle = '#c98b4a'; ctx.lineWidth = 2;
+    for (let i = -2; i <= 2; i++) { ctx.beginPath(); ctx.moveTo(bx, BH + 2); ctx.lineTo(bx + i * bw / 6, BH - 16); ctx.stroke(); }
+
+    // 潮汐能量條
+    const tp = this.tidePct ?? 0;
+    ctx.fillStyle = 'rgba(0,0,0,0.35)';
+    ctx.fillRect(16, STRIP + 10, 120, 10);
+    ctx.fillStyle = this.tideArmed ? '#f472b6' : tp >= 1 ? `hsl(195,90%,${60 + Math.sin(now * 8) * 15}%)` : '#38bdf8';
+    ctx.fillRect(16, STRIP + 10, 120 * (this.tideArmed ? 1 : tp), 10);
+    ctx.font = '700 11px system-ui'; ctx.textAlign = 'left'; ctx.fillStyle = '#e0f2fe';
+    ctx.fillText(this.tideArmed ? '🌊 潮汐準備好了：這一發 ×2・全體' : tp >= 1 ? '🌊 潮汐能量滿了！按「潮汐」' : '潮汐能量', 16, STRIP + 34);
+
     ctx.fillStyle = '#d9c08a';
     ctx.beginPath(); ctx.arc(LX, LY - 6, 16, 0, Math.PI); ctx.fill();
     if (this.mode === 'aim' && this.current) {
@@ -4378,7 +4468,31 @@ class PegDraw {
       ctx.textAlign = 'right';
       ctx.fillStyle = this.shot.crit ? '#ffd84a' : '#ffffff';
       ctx.fillText(`${this.shot.crit ? '暴擊 ' : ''}${dmg}`, BW - 16, STRIP + 34);
+      const hits = this.shot.hits ?? this.comboHits ?? 0;
+      if (hits >= 3) {
+        const big = hits >= 40 ? 34 : hits >= 25 ? 30 : hits >= 15 ? 26 : 20;
+        ctx.font = `900 ${big}px "M PLUS Rounded 1c", system-ui`;
+        ctx.fillStyle = hits >= 40 ? '#f472b6' : hits >= 25 ? '#fb923c' : hits >= 15 ? '#fde047' : '#bae6fd';
+        ctx.fillText(`${hits} 連擊`, BW - 16, STRIP + 34 + big + 4);
+      }
+      const tags = [this.shot.caught && '接住 ×1.5', this.shot.tide && '潮汐 ×2'].filter(Boolean);
+      if (tags.length) { ctx.font = '800 14px system-ui'; ctx.fillStyle = '#ffe08a'; ctx.fillText(tags.join('・'), BW - 16, STRIP + 100); }
     }
+  }
+
+  _bumperDraw(ctx, p, now) {
+    const pulse = p.flash > 0 ? 5 : Math.sin(now * 3 + p.x) * 1.5;
+    ctx.fillStyle = p.flash > 0 ? 'rgba(240,171,252,0.55)' : 'rgba(240,171,252,0.2)';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r + 6 + pulse, 0, TAU); ctx.fill();
+    ctx.strokeStyle = '#f0abfc'; ctx.lineWidth = 2;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * TAU + now * 0.6;
+      ctx.beginPath(); ctx.moveTo(p.x + Math.cos(a) * p.r, p.y + Math.sin(a) * p.r); ctx.lineTo(p.x + Math.cos(a) * (p.r + 6), p.y + Math.sin(a) * (p.r + 6)); ctx.stroke();
+    }
+    ctx.fillStyle = p.flash > 0 ? '#ffffff' : '#c026d3';
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(p.x - 4, p.y - 2, 2.4, 0, TAU); ctx.arc(p.x + 4, p.y - 2, 2.4, 0, TAU); ctx.fill();
   }
 
   _orb(ctx, x, y, id, r = 8) {
@@ -4410,6 +4524,10 @@ const GRAV = 900;
 const SPEED = 620;
 const rnd = (a, b) => a + Math.random() * (b - a);
 const shuffle = (arr) => { for (let i = arr.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [arr[i], arr[j]] = [arr[j], arr[i]]; } return arr; };
+// 連擊加成：一發碰越多顆釘子，傷害倍率越高
+const COMBO = [[40, 2, '狂熱連擊'], [25, 1.5, '超級連擊'], [15, 1.2, '大連擊']];
+const comboMul = (h) => (COMBO.find(([n]) => h >= n) || [0, 1])[1];
+const TIDE_MAX = 60;
 const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
 
 // ---------------- 遺物效果彙整 ----------------
@@ -4580,6 +4698,12 @@ class PegGame extends PegDraw {
     this.particles = [];
     this.texts = [];
     this.shot = null;
+    this.time = 0;
+    this.tide = 0;
+    this.tideArmed = false;
+    this.shake = 0;
+    this.stop = 0;
+    this.bucket = { x: BW / 2, dir: Math.random() < 0.5 ? 1 : -1, w: 84 };
     this._layout();
     this._refill();
     this.current = this.drawPile.pop();
@@ -4603,10 +4727,10 @@ class PegGame extends PegDraw {
   // ---------------- 存檔／讀檔（只在瞄準階段存，彈珠不在空中） ----------------
   save() {
     const keep = ['kind', 'act', 'bg', 'foes', 'rocks', 'drawPile', 'current', 'discards', 'discardsUsed', 'block', 'poison', 'burn', 'thornsTurn',
-      'dodgeNext', 'revengeBonus', 'shotCount', 'goldEarned', 'tearsEarned', 'firstHitShield', 'chaosRelic', 'aim'];
+      'dodgeNext', 'revengeBonus', 'shotCount', 'goldEarned', 'tearsEarned', 'firstHitShield', 'chaosRelic', 'aim', 'time', 'tide', 'tideArmed', 'bucket'];
     const b = {};
     for (const k of keep) b[k] = this[k];
-    b.pegs = this.pegs.map((p) => ({ x: p.x, y: p.y, r: p.r, type: p.type, base: p.base, hp: p.hp, gone: p.gone, bombHits: p.bombHits || 0 }));
+    b.pegs = this.pegs.map((p) => ({ x: p.x, y: p.y, r: p.r, type: p.type, base: p.base, hp: p.hp, gone: p.gone, bombHits: p.bombHits || 0, ox: p.ox, mx: p.mx, ms: p.ms, ph: p.ph }));
     b.usedOneShot = [...(this.usedOneShot || [])];
     b.foes = this.foes.map((f) => ({ ...f, shake: 0 }));
     return JSON.parse(JSON.stringify(b));
@@ -4622,6 +4746,8 @@ class PegGame extends PegDraw {
     this.shot = null;
     this.balls = [];
     this.pending = null;
+    this.time ||= 0; this.tide ||= 0; this.shake = 0; this.stop = 0;
+    this.bucket ||= { x: BW / 2, dir: 1, w: 84 };
     if (!this.current) this._nextOrb();
     this.mode = 'aim';
     this.setAim(this.aim ?? Math.PI / 2);
@@ -4637,6 +4763,19 @@ class PegGame extends PegDraw {
     if (!this.drawPile.length) this._refill();
     this.current = this.drawPile.pop();
   }
+
+  // 潮汐能量：碰釘子累積，集滿可以讓下一發傷害 ×2 並打全體
+  useTide() {
+    if (this.mode !== 'aim' || this.tide < TIDE_MAX || this.tideArmed) return;
+    this.tide = 0;
+    this.tideArmed = true;
+    sfx.tide();
+    this.shake = 0.3;
+    this.text(BW / 2, STRIP + 70, '🌊 潮汐之力！下一發 ×2・打全體', '#7dd3fc', true);
+    this.hooks.onUpdate?.();
+  }
+  get tideReady() { return this.tide >= TIDE_MAX && !this.tideArmed; }
+  get tidePct() { return Math.min(1, this.tide / TIDE_MAX); }
 
   upcoming(n = 3) { return this.drawPile.slice(-n).reverse(); }
 
@@ -4668,6 +4807,26 @@ class PegGame extends PegDraw {
     if (this.act >= 1 && !fx.noDurable) this._convert('d', Math.floor(this.pegs.length * 0.08), true);
     const tearChance = ({ battle: 0.12, elite: 0.25, boss: 0.4 }[this.kind] || 0.12) * fx.tearMul;
     if (Math.random() < tearChance) this._convert('t', 1, false);
+    // 彈跳海膽：永遠不會消失，撞到會加速彈開，每撞一次都算連擊
+    const nb = 1 + (this.act >= 2 ? 1 : 0) + (Math.random() < 0.5 ? 1 : 0);
+    for (let i = 0, tries = 0; i < nb && tries < 300; tries++) {
+      const x = rnd(70, BW - 70), y = rnd(STRIP + 150, BH - 140);
+      if (this.pegs.some((p) => Math.hypot(p.x - x, p.y - y) < 34) || this.rocks.some((k) => Math.hypot(k.x - x, k.y - y) < k.r + 30)) continue;
+      this.pegs.push({ x, y, r: 13, type: 'u', base: 'u', hp: 1, gone: false, hit: false, bombHits: 0 });
+      i++;
+    }
+    // 第二章起：有一兩排釘子會左右漂動
+    if (this.act >= 1) {
+      const ys = [...new Set(this.pegs.filter((p) => p.type !== 'u').map((p) => Math.round(p.y / 30)))];
+      for (const band of shuffle(ys).slice(0, this.act >= 3 ? 3 : 2)) {
+        const ph = Math.random() * TAU, ms = rnd(0.6, 1.1) * (Math.random() < 0.5 ? 1 : -1);
+        for (const p of this.pegs) if (p.type !== 'u' && Math.round(p.y / 30) === band) { p.ox = p.x; p.mx = 26; p.ms = ms; p.ph = ph; }
+      }
+    }
+  }
+
+  _movePegs() {
+    for (const p of this.pegs) if (p.mx) p.x = Math.max(12, Math.min(BW - 12, p.ox + Math.sin(this.time * p.ms + p.ph) * p.mx));
   }
 
   _convert(type, n, permanent) {
@@ -4746,6 +4905,7 @@ class PegGame extends PegDraw {
       p.type = p.base;
       p.hp = p.type === 'd' ? 2 : 1;
     }
+    this.shake = Math.max(this.shake, 0.25);
     this._convert('c', 2 + fx.crit + fx.refreshCrit);
     if (!fx.noRefresh) this._convert('r', 1 + fx.refresh);
     this._convert('b', fx.refreshBombs, false);
@@ -4790,6 +4950,7 @@ class PegGame extends PegDraw {
       if (e.key === 'ArrowLeft') this.nudge(0.02);
       else if (e.key === 'ArrowRight') this.nudge(-0.02);
       else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); this.fire(); }
+      else if (e.key === 't' || e.key === 'T') this.useTide();
     };
     this.canvas.addEventListener('pointermove', this._pm);
     this.canvas.addEventListener('pointerdown', this._pd);
@@ -4838,8 +4999,9 @@ class PegGame extends PegDraw {
     this.shot = {
       O, hits: 0, crit: !!O.alwaysCrit || !!nth || Math.random() < fx.critChance, refresh: !!O.refresh, bonus: 0, t: 0,
       aoe: !!O.aoe, extraPoison: 0, wall: 0, rock: 0, first: 0, doubleLeft: O.doubleHits || 0, conv: 0, convC: 0,
-      bombAoe: 0, gambleMul: fx.gamble ? rnd(0.5, 2) : 1,
+      bombAoe: 0, gambleMul: fx.gamble ? rnd(0.5, 2) : 1, caught: false, tide: this.tideArmed, milestone: 0, lastSnd: 0,
     };
+    if (this.tideArmed) { this.shot.aoe = true; this.tideArmed = false; }
     for (const p of this.pegs) p.hit = false;
     this.mode = 'shoot';
     sfx.tap();
@@ -4866,12 +5028,24 @@ class PegGame extends PegDraw {
       if (b.x < b.r) { b.x = b.r; b.vx = Math.abs(b.vx) * 0.9; s.wall++; }
       if (b.x > BW - b.r) { b.x = BW - b.r; b.vx = -Math.abs(b.vx) * 0.9; s.wall++; }
       if (b.y < STRIP + b.r && b.vy < 0) { b.y = STRIP + b.r; b.vy = Math.abs(b.vy) * 0.8; }
+      // 底部的貝殼回收桶：接住彈珠 → 這一發 ×1.5，而且彈珠回到手上
+      const bk = this.bucket;
+      if (!s.caught && b.vy > 0 && b.y > BH - 18 && b.y < BH + 6 && Math.abs(b.x - bk.x) < bk.w / 2) {
+        s.caught = true;
+        b.y = BH + 100;
+        sfx.pearl();
+        this.shake = Math.max(this.shake, 0.25);
+        this._burst(bk.x, BH - 10, '#ffe08a', 26);
+        this.text(bk.x, BH - 40, '接住了！×1.5 彈珠回收', '#ffe08a', true);
+        continue;
+      }
       if (b.y > BH - b.r && b.floor > 0) { b.floor--; b.y = BH - b.r; b.vy = -Math.abs(b.vy) * 0.85 - 280; this._burst(b.x, BH - 4, '#f0a7ff', 6); }
       for (const rk of this.rocks) if (this._bounce(b, rk.x, rk.y, rk.r, 0.6)) s.rock++;
       for (const p of this.pegs) {
         if (p.gone) continue;
         const dx = b.x - p.x, dy = b.y - p.y, rr = b.r + p.r;
         if (dx * dx + dy * dy > rr * rr) continue;
+        if (p.type === 'u') { this._bumper(p, b); continue; }
         const first = !p.hit;
         if (first) {
           this._hitPeg(p, b);
@@ -4896,7 +5070,7 @@ class PegGame extends PegDraw {
           const reach = b.r + (b.prog > 2.2 ? 34 : 24);
           let cleared = 0;
           for (const p of this.pegs) {
-            if (p.gone || p.type === 'b') continue;
+            if (p.gone || p.type === 'b' || p.type === 'u') continue;
             if ((p.hit || b.prog > 2.2) && Math.hypot(p.x - b.x, p.y - b.y) < reach + p.r) {
               if (!p.hit) this._hitPeg(p, b);
               p.gone = true; cleared++;
@@ -4909,6 +5083,38 @@ class PegGame extends PegDraw {
       }
     }
     this.balls = this.balls.filter((b) => b.y < BH + 20);
+  }
+
+  _bumper(p, b) {
+    const s = this.shot;
+    const dx = b.x - p.x, dy = b.y - p.y;
+    const d = Math.hypot(dx, dy) || 0.001;
+    const nx = dx / d, ny = dy / d;
+    b.x = p.x + nx * (b.r + p.r + 0.5); b.y = p.y + ny * (b.r + p.r + 0.5);
+    const sp = Math.max(520, Math.hypot(b.vx, b.vy) * 1.1);
+    b.vx = nx * sp + rnd(-30, 30); b.vy = ny * sp;
+    p.flash = 0.18;
+    if (this.time - (p.lastHit || -1) < 0.1 || (p.cnt || 0) >= 10) return;
+    p.lastHit = this.time;
+    p.cnt = (p.cnt || 0) + 1;
+    s.hits++;
+    s.bonus += 1;
+    this.tide = Math.min(TIDE_MAX, this.tide + 1);
+    sfx.bump(s.hits);
+    this._burst(p.x, p.y, '#f0abfc', 6);
+    this._combo();
+  }
+
+  // 連擊里程碑：畫面震動、停頓一下、大字
+  _combo() {
+    const s = this.shot;
+    const m = COMBO.slice().reverse().find(([n]) => s.hits >= n && n > s.milestone);
+    if (!m) return;
+    s.milestone = m[0];
+    this.stop = 0.12;
+    this.shake = Math.max(this.shake, 0.35);
+    sfx.combo(m[1]);
+    this.text(BW / 2, STRIP + 110, `${m[2]}！×${m[1]}`, m[1] >= 2 ? '#f472b6' : m[1] >= 1.5 ? '#fb923c' : '#fde047', true);
   }
 
   _bounce(b, px, py, pr, e) {
@@ -4933,11 +5139,13 @@ class PegGame extends PegDraw {
     for (const f of this.foes) if (f.hp > 0) { f.burn += fx.bombBurn; f.weak += fx.bombWeak; }
     this._burst(p.x, p.y, '#ffb347', 26);
     this.text(p.x, p.y, `爆炸 +${dmg}`, '#ffb347');
+    this.shake = Math.max(this.shake, 0.4);
+    this.stop = Math.max(this.stop, 0.05);
+    sfx.boom();
     for (const o of this.balls) {
       const dx = o.x - p.x, dy = o.y - p.y, d = Math.hypot(dx, dy) || 1;
       if (d < 130) { o.vx += (dx / d) * 520; o.vy += (dy / d) * 520 - 200; }
     }
-    sfx.tap();
   }
 
   _hitPeg(p, b) {
@@ -4953,6 +5161,9 @@ class PegGame extends PegDraw {
     const n = s.doubleLeft > 0 ? 2 : 1;
     if (s.doubleLeft > 0) s.doubleLeft--;
     s.hits += n;
+    this.tide = Math.min(TIDE_MAX, this.tide + n);
+    if (p.type === 'n' || p.type === 'd') sfx.peg(s.hits);
+    this._combo();
     if (!s.first) s.first = (O.firstPeg || 0) + fx.firstPegAll;
     if (p.type === 't') {
       p.type = 'n'; p.base = 'n';
@@ -4962,6 +5173,7 @@ class PegGame extends PegDraw {
       this._burst(p.x, p.y, '#ff8fd0', 22);
       this.text(p.x, p.y - 10, '+1 人魚之淚', '#ffb3e1', true);
     } else if (p.type === 'c') {
+      if (!s.crit) { this.stop = Math.max(this.stop, 0.07); this.text(p.x, p.y - 14, '暴擊！', '#ffd84a'); }
       s.crit = true;
       s.bonus += fx.critPegFlat;
       this.heal(fx.healCrit);
@@ -4985,8 +5197,7 @@ class PegGame extends PegDraw {
       this.text(p.x, p.y, `+${g} 沙錢`, '#ffc93c');
     } else if (p.type === 'd') {
       s.bonus += fx.durableDmg;
-      sfx.bubble(0.08);
-    } else sfx.bubble(0.06);
+    }
     if (O.convertBomb) { s.conv += n; if (s.conv >= O.convertBomb) { s.conv -= O.convertBomb; this._convert('b', 1, false); } }
     if (O.convertCrit) { s.convC += n; if (s.convC >= O.convertCrit) { s.convC -= O.convertCrit; this._convert('c', 1, false); } }
     if (b.split > 1) {
@@ -5031,6 +5242,9 @@ class PegGame extends PegDraw {
     if (fx.bloodMoon) v *= 1 + (1 - hpPct);
     for (const [n, p] of fx.lists.minimal || []) if (r.deck.length <= n) v *= 1 + p;
     if (fx.relicPct) v *= 1 + fx.relicPct * r.relics.length;
+    v *= comboMul(h);
+    if (s.caught) v *= 1.5;
+    if (s.tide) v *= 2;
     return Math.max(0, Math.round(v));
   }
 
@@ -5043,6 +5257,10 @@ class PegGame extends PegDraw {
     }
     const dmg = this.shotDamage(s);
     this.revengeBonus = 0;
+    for (const p of this.pegs) if (p.type === 'u') p.cnt = 0;
+    if (s.caught && this.current && !s.O.refund) this.drawPile.push({ ...this.current });
+    this.hooks.onShotEnd?.({ dmg, hits: s.hits });
+    if (dmg >= 60) this.shake = Math.max(this.shake, 0.45);
     if (O.gold) { const g = this.addGold(Math.floor(s.hits / O.gold)); if (g) this.text(BW / 2, STRIP + 40, `+${g} 沙錢`, '#ffc93c'); }
     if (O.goldFlat) { const g = this.addGold(O.goldFlat); this.text(BW / 2, STRIP + 40, `+${g} 沙錢`, '#ffc93c'); }
     if (O.leech && s.hits >= O.leech) this.heal(Math.floor(s.hits / O.leech));
@@ -5099,6 +5317,16 @@ class PegGame extends PegDraw {
     n = Math.max(0, n);
     f.hp = Math.max(0, f.hp - n);
     f.shake = 0.4;
+    // Boss 血量剩一半：第二階段，變兇而且把一些釘子塗成墨汁
+    if (f.boss && !f.phase2 && f.hp > 0 && f.hp <= f.maxHp / 2) {
+      f.phase2 = true;
+      f.atk += 3;
+      f.shield += 15;
+      if (!this.fx.inkImmune) this._convert('k', 5, false);
+      this.shake = Math.max(this.shake, 0.6);
+      sfx.roar();
+      this.text(BW / 2, 120, `${f.name} 暴怒了！`, '#ff6b6b', true);
+    }
     if (f.thorns && amount > 0) this.hurtPlayer(f.thorns, null, true);
     if (f.hp <= 0) this._onKill(f);
     return n;
@@ -5308,12 +5536,12 @@ class PegGame extends PegDraw {
   // 給觀戰者的畫面快照（盡量精簡）
   snapshot() {
     const r = Math.round;
-    const s = { m: this.mode, aim: Math.round(this.aim * 1000) / 1000, disc: this.discards, act: this.act, kind: this.kind, bg: this.bg, block: this.block, poison: this.poison, burn: this.burn, thorns: this.thornsTurn + (this.fx.thorns || 0), hurt: this.hurt > 0 ? 1 : 0 };
+    const s = { m: this.mode, aim: Math.round(this.aim * 1000) / 1000, disc: this.discards, sh: Math.round((this.shake || 0) * 100) / 100, bk: this.bucket ? Math.round(this.bucket.x) : 300, tide: Math.round(this.tidePct * 100) / 100, ta: this.tideArmed ? 1 : 0, combo: this.shot && (this.mode === 'shoot' || this.mode === 'resolve') ? this.shot.hits : 0, cg: this.shot?.caught ? 1 : 0, td: this.shot?.tide ? 1 : 0, act: this.act, kind: this.kind, bg: this.bg, block: this.block, poison: this.poison, burn: this.burn, thorns: this.thornsTurn + (this.fx.thorns || 0), hurt: this.hurt > 0 ? 1 : 0 };
     s.foes = (this.foes || []).filter((f) => f.hp > 0).map((f) => ({
       type: f.type, name: f.name, color: f.color, look: f.look, pos: f.pos, hp: f.hp, maxHp: f.maxHp, shield: f.shield, poison: f.poison, burn: f.burn,
       frozen: f.frozen, weak: f.weak, vuln: f.vuln, armor: f.armor || 0, boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: this.intent(f),
     }));
-    s.pegs = (this.pegs || []).filter((p) => !p.gone).map((p) => [r(p.x), r(p.y), p.type + (p.hit ? 'h' : '') + (p.type === 'd' && p.hp > 1 ? '2' : '') + (p.bombHits ? '!' : '')]);
+    s.pegs = (this.pegs || []).filter((p) => !p.gone).map((p) => [r(p.x), r(p.y), p.type + (p.hit ? 'h' : '') + (p.flash > 0 ? 'f' : '') + (p.type === 'd' && p.hp > 1 ? '2' : '') + (p.bombHits ? '!' : '')]);
     s.rocks = (this.rocks || []).map((k) => [r(k.x), r(k.y), r(k.r)]);
     if (this.mode === 'shoot' && this.shot) { s.balls = this.balls.map((b) => [r(b.x), r(b.y), b.r]); s.orb = this.shot.O.id; }
     if (this.shot && (this.mode === 'shoot' || this.mode === 'resolve')) { s.dmg = this.shotDamage(); s.crit = !!this.shot.crit; }
@@ -5324,6 +5552,19 @@ class PegGame extends PegDraw {
 
   // ---------------- 每幀 ----------------
   _update(dt) {
+    this.shake = Math.max(0, (this.shake || 0) - dt);
+    if (this.stop > 0) { this.stop -= dt; dt *= 0.08; } // 打擊停頓
+    if (this.foes && this.pegs) {
+      this.time = (this.time || 0) + dt;
+      this._movePegs();
+      const bk = this.bucket;
+      if (bk) {
+        bk.x += bk.dir * 120 * dt;
+        if (bk.x > BW - bk.w / 2 - 6) { bk.x = BW - bk.w / 2 - 6; bk.dir = -1; }
+        if (bk.x < bk.w / 2 + 6) { bk.x = bk.w / 2 + 6; bk.dir = 1; }
+      }
+      for (const p of this.pegs) if (p.flash > 0) p.flash -= dt;
+    }
     if (this.mode === 'shoot') {
       const steps = Math.ceil(dt / (1 / 240));
       for (let i = 0; i < steps; i++) this._physics(dt / steps);
@@ -5422,7 +5663,7 @@ class PegGame extends PegDraw {
   }
 }
 
-return { relicFx, orbStat, makeFoe, PegGame, BW, BH };
+return { COMBO, comboMul, relicFx, orbStat, makeFoe, PegGame, BW, BH };
 })();
 
 // ===== pegrun.js =====
@@ -5474,6 +5715,7 @@ class PegRun {
     this.game = new PegGame(els.canvas, this.run, {
       onUpdate: () => this.renderInfo(),
       onAim: () => this._ckBattle(),
+      onShotEnd: (r) => this.hooks.onShot?.(r),
       onBattleWon: (r) => setTimeout(() => this.afterBattle(r), 700),
       onLose: () => setTimeout(() => this.finish(0, '你被打倒了……'), 700),
     });
@@ -5574,10 +5816,12 @@ class PegRun {
       };
     };
     this.discardBtn = h('button', { type: 'button', class: 'pc-discard', onclick: () => this.game.discard() }, '換彈');
+    this.tideBtn = h('button', { type: 'button', class: 'pc-tide', title: '潮汐：下一發傷害 ×2 並打全體', onclick: () => this.game.useTide() }, '🌊');
     this.els.controls.replaceChildren(
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往左微調', ...hold(0.012) }, '◀'),
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往右微調', ...hold(-0.012) }, '▶'),
       this.discardBtn,
+      this.tideBtn,
       h('button', { type: 'button', class: 'primary pc-fire', onclick: () => this.game.fire() }, '發射'),
     );
   }
@@ -5660,6 +5904,11 @@ class PegRun {
       this.discardBtn.textContent = `換彈 ${g.discards ?? 0}`;
       this.discardBtn.disabled = g.mode !== 'aim' || !(g.discards > 0);
     }
+    if (this.tideBtn) {
+      this.tideBtn.disabled = g.mode !== 'aim' || !g.tideReady;
+      this.tideBtn.classList.toggle('ready', !!g.tideReady && g.mode === 'aim');
+      this.tideBtn.textContent = g.tideArmed ? '🌊✓' : `🌊${g.tideReady ? '' : Math.floor((g.tidePct || 0) * 100) + '%'}`;
+    }
   }
 
   showBag(back) {
@@ -5679,6 +5928,7 @@ class PegRun {
 
   // ---------------- 地圖 ----------------
   _newAct() {
+    this.hooks.onAct?.(this.act);
     const rows = [];
     const R = 9; // 0..7 + Boss
     for (let r = 0; r < R; r++) {
@@ -6180,11 +6430,15 @@ class PegWatch extends PegDraw {
     });
     this.pegs = (Array.isArray(g.pegs) ? g.pegs : []).slice(0, 400).map(([x, y, c]) => {
       c = str(c, 6);
-      return { x: num(x), y: num(y), r: 8, type: c[0] || 'n', hit: c.includes('h'), hp: c.includes('2') ? 2 : 1, bombHits: c.includes('!') ? 1 : 0, gone: false };
+      return { x: num(x), y: num(y), r: c[0] === 'u' ? 13 : 8, type: c[0] || 'n', hit: c.includes('h'), hp: c.includes('2') ? 2 : 1, bombHits: c.includes('!') ? 1 : 0, flash: c.includes('f') ? 0.1 : 0, gone: false };
     });
     this.rocks = (Array.isArray(g.rocks) ? g.rocks : []).slice(0, 12).map(([x, y, r]) => ({ x: num(x), y: num(y), r: num(r, 15) }));
     const orb = ORBS[g.orb] ? g.orb : 'stone';
-    this.shot = { O: { id: orb }, crit: !!g.crit };
+    this.shot = { O: { id: orb }, crit: !!g.crit, hits: num(g.combo), caught: !!g.cg, tide: !!g.td };
+    this.bucket = { x: num(g.bk, BW / 2), w: 84 };
+    this.tidePct = Math.max(0, Math.min(1, num(g.tide)));
+    this.tideArmed = !!g.ta;
+    if (num(g.sh) > (this.shake || 0)) this.shake = num(g.sh);
     this.current = ORBS[g.cur] ? { id: g.cur } : null;
     const nb = (Array.isArray(g.balls) ? g.balls : []).slice(0, 20);
     if (nb.length !== this.balls.length) this.balls = nb.map(([x, y, r]) => ({ x: num(x), y: num(y), r: num(r, 8), tx: num(x), ty: num(y) }));
@@ -6200,6 +6454,7 @@ class PegWatch extends PegDraw {
     for (const b of this.balls) { const k = Math.min(1, dt * 14); b.x += (b.tx - b.x) * k; b.y += (b.ty - b.y) * k; }
     for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);
     this.hurt = Math.max(0, (this.hurt || 0) - dt);
+    this.shake = Math.max(0, (this.shake || 0) - dt);
     for (const t of this.texts) t.t += dt;
     this.texts = this.texts.filter((t) => t.t < 1.2);
   }
@@ -6847,6 +7102,24 @@ const { PegWatch } = __m_pegwatch;
     $('pegPay').replaceChildren(...[['打完一章', 1.8], ['打完兩章', 2.6], ['打完三章', 3.4], ['征服海溝', 4.2], ['最高', MAX_MULT]].map(([t, m]) =>
       h('span', {}, t, h('b', {}, `×${m}`), `約 ${Math.floor(a * m)}`)));
     $('pegStart').disabled = have < 1;
+    const best = s.pegBest || {};
+    const rec = (k, label, fmt) => h('div', {}, label, h('b', {}, best[k] ? fmt(best[k].v) : '—'), best[k] ? h('small', { style: 'opacity:.7' }, best[k].by) : null);
+    $('pegRec').replaceChildren(
+      rec('dmg', '最高單發傷害', (v) => v),
+      rec('combo', '最高連擊', (v) => `${v} 連擊`),
+      rec('act', '最遠章節', (v) => `第 ${v} 章`),
+      rec('mult', '最高收手倍率', (v) => `×${v}`),
+    );
+  }
+
+  // 房間紀錄：打破時上傳並在畫面上慶祝
+  let lastFirer = '';
+  function record(kind, value, who) {
+    const best = engine?.state?.pegBest?.[kind]?.v || 0;
+    if (!(value > best)) return;
+    engine?.dispatch({ type: 'pegRecord', kind, value, who: who || profile.name });
+    const label = { dmg: `單發 ${value} 傷害`, combo: `${value} 連擊`, act: `抵達第 ${value} 章`, mult: `收手倍率 ×${value}` }[kind];
+    if (best > 0 && pegRun) pegRun.pop(`🏆 房間新紀錄：${label}！`);
   }
   $('pegAmount').addEventListener('input', renderPegSetup);
 
@@ -6936,6 +7209,8 @@ const { PegWatch } = __m_pegwatch;
         onFinish: (mult, tears, title) => finishRun(mult, tears, title),
         onCheckpoint: (ck) => saveCk(ck),
         onOverlay: () => sendOv(),
+        onShot: ({ dmg, hits }) => { const who = lastFirer || profile.name; record('dmg', dmg, who); record('combo', hits, who); lastFirer = ''; },
+        onAct: (act) => record('act', act + 1),
       },
     );
     pegRun.watchers = [...coplayers.values()].map((c) => c.name);
@@ -7031,10 +7306,11 @@ const { PegWatch } = __m_pegwatch;
     });
     remote.discardBtn = h('button', { type: 'button', class: 'pc-discard', onclick: () => sendCmd({ c: 'discard' }) }, '換彈');
     remote.fireBtn = h('button', { type: 'button', class: 'primary pc-fire', onclick: () => sendCmd({ c: 'fire' }) }, '發射');
+    remote.tideBtn = h('button', { type: 'button', class: 'pc-tide', onclick: () => sendCmd({ c: 'tide' }) }, '🌊');
     $('pegControls').replaceChildren(
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往左微調', ...hold(0.012) }, '◀'),
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往右微調', ...hold(-0.012) }, '▶'),
-      remote.discardBtn, remote.fireBtn,
+      remote.discardBtn, remote.tideBtn, remote.fireBtn,
     );
   }
 
@@ -7080,6 +7356,10 @@ const { PegWatch } = __m_pegwatch;
     remote.fireBtn.disabled = !aim;
     remote.discardBtn.textContent = `換彈 ${p.g?.disc ?? 0}`;
     remote.discardBtn.disabled = !aim || !(p.g?.disc > 0);
+    const ready = aim && Number(p.g?.tide) >= 1 && !p.g?.ta;
+    remote.tideBtn.disabled = !ready;
+    remote.tideBtn.classList.toggle('ready', ready);
+    remote.tideBtn.textContent = p.g?.ta ? '🌊✓' : `🌊${Number(p.g?.tide) >= 1 ? '' : Math.floor((Number(p.g?.tide) || 0) * 100) + '%'}`;
   }
 
   // ---------------- 主控收到隊友的操作 ----------------
@@ -7100,9 +7380,11 @@ const { PegWatch } = __m_pegwatch;
     if (p.c === 'aim' && Number.isFinite(a)) g.setAim(a);
     else if (p.c === 'nudge' && Math.abs(Number(p.d)) <= 0.05) g.nudge(Number(p.d));
     else if (p.c === 'discard') g.discard();
+    else if (p.c === 'tide') { g.useTide(); g.text(300, 300, `${name} 發動了潮汐！`, '#7dd3fc'); }
     else if (p.c === 'fire') {
       if (Number.isFinite(a)) g.setAim(a);
       g.text(300, 236, `${name} 發射！`, '#67e8f9');
+      lastFirer = name;
       g.fire();
     }
   }
@@ -7215,6 +7497,7 @@ const { PegWatch } = __m_pegwatch;
   function finishRun(mult, tears, title) {
     if (!run) return;
     engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
+    if (mult > 0) record('mult', mult);
     const win = Math.floor(run.amount * mult);
     const seq = ++ckSeq;
     lastCk = { done: true, seq };

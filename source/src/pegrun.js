@@ -45,6 +45,7 @@ export class PegRun {
     this.game = new PegGame(els.canvas, this.run, {
       onUpdate: () => this.renderInfo(),
       onAim: () => this._ckBattle(),
+      onShotEnd: (r) => this.hooks.onShot?.(r),
       onBattleWon: (r) => setTimeout(() => this.afterBattle(r), 700),
       onLose: () => setTimeout(() => this.finish(0, '你被打倒了……'), 700),
     });
@@ -145,10 +146,12 @@ export class PegRun {
       };
     };
     this.discardBtn = h('button', { type: 'button', class: 'pc-discard', onclick: () => this.game.discard() }, '換彈');
+    this.tideBtn = h('button', { type: 'button', class: 'pc-tide', title: '潮汐：下一發傷害 ×2 並打全體', onclick: () => this.game.useTide() }, '🌊');
     this.els.controls.replaceChildren(
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往左微調', ...hold(0.012) }, '◀'),
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往右微調', ...hold(-0.012) }, '▶'),
       this.discardBtn,
+      this.tideBtn,
       h('button', { type: 'button', class: 'primary pc-fire', onclick: () => this.game.fire() }, '發射'),
     );
   }
@@ -231,6 +234,11 @@ export class PegRun {
       this.discardBtn.textContent = `換彈 ${g.discards ?? 0}`;
       this.discardBtn.disabled = g.mode !== 'aim' || !(g.discards > 0);
     }
+    if (this.tideBtn) {
+      this.tideBtn.disabled = g.mode !== 'aim' || !g.tideReady;
+      this.tideBtn.classList.toggle('ready', !!g.tideReady && g.mode === 'aim');
+      this.tideBtn.textContent = g.tideArmed ? '🌊✓' : `🌊${g.tideReady ? '' : Math.floor((g.tidePct || 0) * 100) + '%'}`;
+    }
   }
 
   showBag(back) {
@@ -250,6 +258,7 @@ export class PegRun {
 
   // ---------------- 地圖 ----------------
   _newAct() {
+    this.hooks.onAct?.(this.act);
     const rows = [];
     const R = 9; // 0..7 + Boss
     for (let r = 0; r < R; r++) {

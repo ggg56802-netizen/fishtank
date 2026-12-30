@@ -635,6 +635,24 @@ import { PegWatch } from './pegwatch.js';
     $('pegPay').replaceChildren(...[['打完一章', 1.8], ['打完兩章', 2.6], ['打完三章', 3.4], ['征服海溝', 4.2], ['最高', MAX_MULT]].map(([t, m]) =>
       h('span', {}, t, h('b', {}, `×${m}`), `約 ${Math.floor(a * m)}`)));
     $('pegStart').disabled = have < 1;
+    const best = s.pegBest || {};
+    const rec = (k, label, fmt) => h('div', {}, label, h('b', {}, best[k] ? fmt(best[k].v) : '—'), best[k] ? h('small', { style: 'opacity:.7' }, best[k].by) : null);
+    $('pegRec').replaceChildren(
+      rec('dmg', '最高單發傷害', (v) => v),
+      rec('combo', '最高連擊', (v) => `${v} 連擊`),
+      rec('act', '最遠章節', (v) => `第 ${v} 章`),
+      rec('mult', '最高收手倍率', (v) => `×${v}`),
+    );
+  }
+
+  // 房間紀錄：打破時上傳並在畫面上慶祝
+  let lastFirer = '';
+  function record(kind, value, who) {
+    const best = engine?.state?.pegBest?.[kind]?.v || 0;
+    if (!(value > best)) return;
+    engine?.dispatch({ type: 'pegRecord', kind, value, who: who || profile.name });
+    const label = { dmg: `單發 ${value} 傷害`, combo: `${value} 連擊`, act: `抵達第 ${value} 章`, mult: `收手倍率 ×${value}` }[kind];
+    if (best > 0 && pegRun) pegRun.pop(`🏆 房間新紀錄：${label}！`);
   }
   $('pegAmount').addEventListener('input', renderPegSetup);
 
@@ -724,6 +742,8 @@ import { PegWatch } from './pegwatch.js';
         onFinish: (mult, tears, title) => finishRun(mult, tears, title),
         onCheckpoint: (ck) => saveCk(ck),
         onOverlay: () => sendOv(),
+        onShot: ({ dmg, hits }) => { const who = lastFirer || profile.name; record('dmg', dmg, who); record('combo', hits, who); lastFirer = ''; },
+        onAct: (act) => record('act', act + 1),
       },
     );
     pegRun.watchers = [...coplayers.values()].map((c) => c.name);
@@ -819,10 +839,11 @@ import { PegWatch } from './pegwatch.js';
     });
     remote.discardBtn = h('button', { type: 'button', class: 'pc-discard', onclick: () => sendCmd({ c: 'discard' }) }, '換彈');
     remote.fireBtn = h('button', { type: 'button', class: 'primary pc-fire', onclick: () => sendCmd({ c: 'fire' }) }, '發射');
+    remote.tideBtn = h('button', { type: 'button', class: 'pc-tide', onclick: () => sendCmd({ c: 'tide' }) }, '🌊');
     $('pegControls').replaceChildren(
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往左微調', ...hold(0.012) }, '◀'),
       h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往右微調', ...hold(-0.012) }, '▶'),
-      remote.discardBtn, remote.fireBtn,
+      remote.discardBtn, remote.tideBtn, remote.fireBtn,
     );
   }
 
@@ -868,6 +889,10 @@ import { PegWatch } from './pegwatch.js';
     remote.fireBtn.disabled = !aim;
     remote.discardBtn.textContent = `換彈 ${p.g?.disc ?? 0}`;
     remote.discardBtn.disabled = !aim || !(p.g?.disc > 0);
+    const ready = aim && Number(p.g?.tide) >= 1 && !p.g?.ta;
+    remote.tideBtn.disabled = !ready;
+    remote.tideBtn.classList.toggle('ready', ready);
+    remote.tideBtn.textContent = p.g?.ta ? '🌊✓' : `🌊${Number(p.g?.tide) >= 1 ? '' : Math.floor((Number(p.g?.tide) || 0) * 100) + '%'}`;
   }
 
   // ---------------- 主控收到隊友的操作 ----------------
@@ -888,9 +913,11 @@ import { PegWatch } from './pegwatch.js';
     if (p.c === 'aim' && Number.isFinite(a)) g.setAim(a);
     else if (p.c === 'nudge' && Math.abs(Number(p.d)) <= 0.05) g.nudge(Number(p.d));
     else if (p.c === 'discard') g.discard();
+    else if (p.c === 'tide') { g.useTide(); g.text(300, 300, `${name} 發動了潮汐！`, '#7dd3fc'); }
     else if (p.c === 'fire') {
       if (Number.isFinite(a)) g.setAim(a);
       g.text(300, 236, `${name} 發射！`, '#67e8f9');
+      lastFirer = name;
       g.fire();
     }
   }
@@ -1003,6 +1030,7 @@ import { PegWatch } from './pegwatch.js';
   function finishRun(mult, tears, title) {
     if (!run) return;
     engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
+    if (mult > 0) record('mult', mult);
     const win = Math.floor(run.amount * mult);
     const seq = ++ckSeq;
     lastCk = { done: true, seq };

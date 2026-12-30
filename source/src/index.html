@@ -370,7 +370,15 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #pegStage,#watchStage{position:relative;flex:1;min-height:0;border-radius:18px;overflow:hidden}
 #watchCanvas{position:absolute;inset:0;width:100%;height:100%}
 #pegCanvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:crosshair}
-#pegControls{display:grid;grid-template-columns:56px 56px 1fr 1.6fr;gap:8px;flex:none}
+#pegControls{display:grid;grid-template-columns:52px 52px 1fr 64px 1.5fr;gap:8px;flex:none}
+#pegControls .pc-tide{font-size:16px;padding:0;background:#0c4a6e;color:#bae6fd}
+#pegControls button{white-space:nowrap;overflow:hidden}
+@media (max-width:760px){#pegControls{grid-template-columns:44px 44px 1fr 54px 1.3fr;gap:6px}#pegControls button{font-size:15px;padding:0 4px}#pegControls .pc-tide{font-size:13px}}
+#pegControls .pc-tide.ready{background:#0ea5e9;color:#fff;animation:tidepulse 1s ease-in-out infinite}
+@keyframes tidepulse{50%{box-shadow:0 0 0 4px rgba(56,189,248,.45)}}
+.pegrec{display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:13px}
+.pegrec div{background:rgba(255,255,255,.06);border-radius:10px;padding:6px 10px}
+.pegrec b{display:block;font-size:16px;color:#fde047}
 #pegControls button{min-height:52px;font-size:18px;touch-action:manipulation;user-select:none;-webkit-user-select:none}
 #pegControls .pc-fire{font-size:20px}
 .pegsetup{overflow-y:auto;display:grid;gap:12px;font-size:15px}
@@ -430,9 +438,16 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         <ul style="margin:0;padding-left:18px;font-size:14px;opacity:.85;display:grid;gap:3px">
           <li><b style="color:#8fd3ff">藍釘</b>一般　<b style="color:#ffd84a">金釘</b>暴擊　<b style="color:#6dff9b">綠釘</b>刷新彈珠台　<b>黑釘</b>炸彈（碰兩次爆炸）</li>
           <li><b style="color:#ffc93c">$ 釘</b>沙錢　<b style="color:#5eead4">雙圈釘</b>要碰兩次　<b style="color:#ff8fd0">粉紅淚滴</b>人魚之淚（很少見）</li>
+          <li><b style="color:#f0abfc">紫色海膽</b>彈跳墊：不會消失，撞到會加速彈開，每撞一次都算連擊</li>
+          <li><b>連擊</b>：一發碰 15／25／40 顆，傷害 ×1.2／×1.5／×2</li>
+          <li>底部的<b style="color:#f5c98a">貝殼桶</b>會左右移動：接住彈珠 → 這一發 ×1.5，而且彈珠回到手上</li>
+          <li><b style="color:#38bdf8">潮汐能量</b>：碰釘子會累積，集滿按 🌊 讓下一發 ×2 並打全體敵人</li>
+          <li>第二章起有些釘子會左右漂動；Boss 血剩一半會暴怒</li>
           <li>地圖節點：戰鬥、精英、事件、商店、寶箱、營地、Boss</li>
           <li>電腦：滑鼠瞄準、點一下發射。手機：左右拖曳或按 ◀ ▶ 微調，按「發射」</li>
         </ul>
+        <h3>房間紀錄</h3>
+        <div class="pegrec" id="pegRec"></div>
         <h3>押注</h3>
         <div class="curs" id="pegCurs" role="radiogroup" aria-label="押注資源"></div>
         <div style="display:flex;gap:8px;align-items:center">

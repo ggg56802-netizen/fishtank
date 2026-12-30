@@ -88,6 +88,7 @@ export function normalizeState(s) {
   out.feedLog = out.feedLog || {};
   out.scrubLog = out.scrubLog || {};
   if (!out.bets || typeof out.bets !== 'object') out.bets = {};
+  if (!out.pegBest || typeof out.pegBest !== 'object') out.pegBest = {};
   if (!out.accessories || typeof out.accessories !== 'object') out.accessories = {};
   out.tears = Number(out.tears) || 0;
   return out;
@@ -600,6 +601,17 @@ export function applyAction(state, a, events = []) {
         events.push({ type: 'toast', text: `${a.name || '玩家'} 幫「${f.name}」取了新名字：${label}`, tone: 'good' });
         f.name = label;
       }
+      break;
+    }
+    case 'pegRecord': {
+      // 彈珠冒險的房間紀錄：最高單發傷害、最高連擊、最遠章節、最高倍率
+      const caps = { dmg: 999999, combo: 999, act: 4, mult: 5 };
+      const v = Number(a.value);
+      if (!caps[a.kind] || !Number.isFinite(v) || v <= 0) break;
+      const val = Math.min(caps[a.kind], Math.round(v * 100) / 100);
+      state.pegBest ||= {};
+      if (val <= (state.pegBest[a.kind]?.v || 0)) break;
+      state.pegBest[a.kind] = { v: val, by: String(a.who || a.name || '玩家').slice(0, 12) };
       break;
     }
     case 'assist': {
