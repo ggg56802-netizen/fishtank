@@ -9,6 +9,10 @@ import {
 } from './constants.js';
 
 const { W, H, SURFACE, SAND } = WORLD;
+// 生物產出資源所需時間的倍率（3 = 比原本多 200%）
+const HARVEST_TIME = 3;
+// 水藻生成速度倍率（0.1 = 比原本少 90%）
+const ALGAE_SPAWN = 0.1;
 const assistAt = new Map();
 const rand = (a = 0, b = 1) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -30,7 +34,7 @@ export function makeFish(sp, t = 0, opts = {}) {
     growth: 0,                // 當前階段成長進度 0-1
     stage: 0,                 // 0 幼魚 1 成魚 2 稀有變異
     hue: Math.round(rand(-18, 18)),
-    timer: S.interval * rand(0.5, 1.2),
+    timer: S.interval * HARVEST_TIME * rand(0.5, 1.2),
     boost: 0,                 // 高級飼料加速剩餘秒數
     born: t,
   };
@@ -280,7 +284,7 @@ export function step(state, dt, events = []) {
       if (p.rest > 18) {
         state.food.splice(i, 1);
         // 沒吃完的飼料會弄髒水
-        if (state.algae.length < MAX_ALGAE) state.algae.push(newAlgae(p.x, SAND - rand(30, 120)));
+        if (state.algae.length < MAX_ALGAE && Math.random() < ALGAE_SPAWN) state.algae.push(newAlgae(p.x, SAND - rand(30, 120)));
       }
     }
   }
@@ -347,7 +351,7 @@ export function step(state, dt, events = []) {
     if (f.ready) continue;
     f.timer -= dt * (0.5 + f.mood / 100) * (f.full > 15 ? 1 : 0.3);
     if (f.timer <= 0) {
-      f.timer = S.interval * rand(0.8, 1.25);
+      f.timer = S.interval * HARVEST_TIME * rand(0.8, 1.25);
       f.ready = rollHarvest(state, f, S);
     }
   }
@@ -361,7 +365,7 @@ export function step(state, dt, events = []) {
   }
 
   // 水藻生成與成長
-  const spawnRate = 0.022 * (1 + state.fish.length / 6);
+  const spawnRate = 0.022 * (1 + state.fish.length / 6) * ALGAE_SPAWN;
   if (state.algae.length < MAX_ALGAE && Math.random() < spawnRate * dt) {
     state.algae.push(newAlgae());
   }
@@ -603,6 +607,21 @@ export function applyAction(state, a, events = []) {
       }
       break;
     }
+    case 'monoEnd': {
+      // 大富翁結束：共用金幣增加，回合越多越多（每局只算一次）
+      if (typeof a.id !== 'string' || a.id.length > 40) break;
+      state.monoDone ||= [];
+      if (state.monoDone.includes(a.id)) break;
+      state.monoDone.push(a.id);
+      if (state.monoDone.length > 30) state.monoDone.shift();
+      const rounds = Math.max(1, Math.min(200, Math.floor(Number(a.rounds) || 1)));
+      const prize = Math.min(400, 50 + rounds * 10);
+      state.coins += prize;
+      const w = String(a.winner || '').slice(0, 12);
+      if (w && !a.ai) { state.monoWins ||= {}; state.monoWins[w] = (state.monoWins[w] || 0) + 1; }
+      events.push({ type: 'toast', text: `🏆 大富翁結束：${w || '有人'} 獲勝！共用金幣 +${prize}`, tone: 'rare' });
+      break;
+    }
     case 'pegRecord': {
       // 彈珠冒險的房間紀錄：最高單發傷害、最高連擊、最遠章節、最高倍率
       const caps = { dmg: 999999, combo: 999, act: 4, mult: 5 };
@@ -709,7 +728,7 @@ export function catchUp(state, elapsedSec, events = []) {
   }
   earned = Math.min(earned, 500);
   state.coins += earned;
-  const newSpots = Math.min(Math.floor(e / 150), 18);
+  const newSpots = Math.min(Math.floor((e / 150) * ALGAE_SPAWN), 18);
   for (let i = 0; i < newSpots && state.algae.length < MAX_ALGAE; i++) {
     const al = newAlgae();
     al.a = rand(0.3, 0.9);

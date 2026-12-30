@@ -50,14 +50,14 @@ export class SupabaseSync {
   }
 
   // 彈珠冒險的共用存檔：另存在同一張表的「房號~peg」這一列
-  async loadPeg() {
-    const { data, error } = await client.from('rooms').select('state, updated_at').eq('id', `${this.code}~peg`).maybeSingle();
+  async loadPeg(kind = 'peg') {
+    const { data, error } = await client.from('rooms').select('state, updated_at').eq('id', `${this.code}~${kind}`).maybeSingle();
     if (error) { console.warn('[peg load]', error.message); return null; }
     return data?.state && typeof data.state === 'object' ? data.state : null;
   }
 
-  async savePeg(blob) {
-    const { error } = await client.from('rooms').upsert({ id: `${this.code}~peg`, state: blob }, { onConflict: 'id' });
+  async savePeg(blob, kind = 'peg') {
+    const { error } = await client.from('rooms').upsert({ id: `${this.code}~${kind}`, state: blob }, { onConflict: 'id' });
     if (error) console.warn('[peg save]', error.message);
   }
 

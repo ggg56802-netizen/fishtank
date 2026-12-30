@@ -5,7 +5,7 @@ import re, pathlib, os
 
 ROOT = pathlib.Path(__file__).parent
 SRC = ROOT / 'src'
-ORDER = ['constants', 'audio', 'simulation', 'renderer', 'net', 'engine', 'pegdata', 'pegdraw', 'peg', 'pegrun', 'pegwatch', 'app']
+ORDER = ['constants', 'audio', 'simulation', 'renderer', 'net', 'engine', 'pegdata', 'pegdraw', 'peg', 'pegrun', 'pegwatch', 'mono', 'monoui', 'app']
 
 def bundle():
     parts = []

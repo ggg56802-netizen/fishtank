@@ -6,6 +6,8 @@ import { initSupabase, testSupabase, SupabaseSync } from './net.js';
 import { sfx } from './audio.js';
 import { PegRun, MAX_MULT } from './pegrun.js';
 import { PegWatch } from './pegwatch.js';
+import { MonoView } from './monoui.js';
+import { newGame as newMonoGame, AI_NAMES } from './mono.js';
 
 {
   const $ = (id) => document.getElementById(id);
@@ -502,6 +504,7 @@ import { PegWatch } from './pegwatch.js';
     if (e.target instanceof HTMLInputElement) return;
     if (e.key === 'Escape') {
       if (!$('pegModal').classList.contains('hidden')) { closePeg(); return; }
+      if (!$('monoModal').classList.contains('hidden')) { closeMono(); return; }
       $('shop').classList.add('hidden'); $('invite').classList.add('hidden'); closeObserve(); return;
     }
     if (!engine) return;
@@ -924,6 +927,7 @@ import { PegWatch } from './pegwatch.js';
 
   // ---------------- 收到冒險相關訊息 ----------------
   function onPegMsg(p) {
+    if (p.k === 'mono' || p.k === 'monoHere') return onMonoMsg(p);
     const now = Date.now();
     const name = String(p.name || '朋友').slice(0, 12);
     if (p.k === 'live' && p.op) {
@@ -1100,6 +1104,116 @@ import { PegWatch } from './pegwatch.js';
     liveOps.clear();
     coplayers.clear();
     $('pegModal').classList.add('hidden');
+  }
+
+  // ---------------- 深海大富翁 ----------------
+  // 一局存在房間裡（資料庫「房號~mono」），每個動作都廣播給隊友
+  let monoView = null;
+  let monoState = null;
+  let monoSaveT = null;
+  let monoRounds = 30;
+  const monoHere = new Map(); // 正在看大富翁的人 pid -> 時間
+
+  const onlineNames = () => new Set((engine?.players || []).map((p) => p.name));
+  const monoRunner = () => {
+    const now = Date.now();
+    const pids = [profile.pid, ...[...monoHere.entries()].filter(([, t]) => now - t < 5000).map(([pid]) => pid)].sort();
+    return pids[0] === profile.pid;
+  };
+
+  function monoSend(st) {
+    monoState = st;
+    engine?.sendPeg({ k: 'mono', st });
+    clearTimeout(monoSaveT);
+    monoSaveT = setTimeout(() => engine?.sync.savePeg(st, 'mono'), 500);
+  }
+
+  function monoAccept(st) {
+    if (!st || typeof st !== 'object' || !Array.isArray(st.players) || !st.id) return false;
+    if (monoState && st.id === monoState.id && (st.seq || 0) <= (monoState.seq || 0)) return false;
+    if (monoState && st.id !== monoState.id && (st.created || 0) < (monoState.created || 0)) return false;
+    monoState = st;
+    monoView?.setState(st);
+    return true;
+  }
+
+  async function openMono() {
+    if (!engine?.state) return;
+    $('monoModal').classList.remove('hidden');
+    if (!monoView) {
+      monoView = new MonoView({
+        root: $('monoRoot'),
+        me: () => profile.name,
+        online: onlineNames,
+        isRunner: monoRunner,
+        send: monoSend,
+        onOver: (st) => {
+          const w = st.players[st.winner];
+          engine?.dispatch({ type: 'monoEnd', id: st.id, rounds: st.round, winner: w?.name || '', ai: w?.kind === 'ai' });
+        },
+        onNew: () => showMonoSetup(),
+      });
+    }
+    engine?.sendPeg({ k: 'monoHere' });
+    try { const st = await engine?.sync.loadPeg('mono'); monoAccept(st); } catch { /* 離線 */ }
+    if (monoState && monoState.winner == null) showMonoGame();
+    else if (monoState) showMonoGame();
+    else showMonoSetup();
+  }
+
+  function showMonoGame() {
+    $('monoSetup').classList.add('hidden');
+    $('monoRoot').classList.remove('hidden');
+    monoView.setState(monoState);
+  }
+
+  function showMonoSetup() {
+    $('monoRoot').classList.add('hidden');
+    $('monoSetup').classList.remove('hidden');
+    $('monoMsg').classList.add('hidden');
+    const others = [...new Set((engine?.players || []).filter((p) => p.pid !== profile.pid && p.name !== profile.name).map((p) => p.name))];
+    const known = [...new Set([...others, ...(monoState?.players || []).filter((p) => p.kind === 'human' && p.name !== profile.name).map((p) => p.name)])];
+    const seats = $('monoSeats');
+    const aiSel = h('select', { id: 'monoAI', 'aria-label': '電腦玩家人數' }, [0, 1, 2, 3].map((n) => h('option', { value: String(n) }, `${n} 位`)));
+    aiSel.value = known.length ? '1' : '2';
+    seats.replaceChildren(
+      h('div', { class: 'seatrow' }, h('b', {}, `🐠 ${profile.name}（你）`)),
+      ...known.map((n) => h('label', { class: 'seatrow' }, h('input', { type: 'checkbox', class: 'monoMate', value: n, checked: true }), `${n}${others.includes(n) ? '（在線上）' : '（不在線上也可以加入，輪到他時可以代打）'}`)),
+      h('label', { class: 'seatrow' }, '電腦玩家', aiSel),
+    );
+    $('monoRounds').replaceChildren(...[[20, '20 回合'], [30, '30 回合'], [50, '50 回合'], [0, '不限（打到破產）']].map(([n, t]) =>
+      h('button', { type: 'button', role: 'radio', 'aria-checked': String(monoRounds === n), onclick: () => { monoRounds = n; showMonoSetup(); } }, t)));
+  }
+
+  $('monoStart').addEventListener('click', () => {
+    const mates = [...document.querySelectorAll('.monoMate')].filter((c) => c.checked).map((c) => c.value);
+    const ai = Number($('monoAI').value) || 0;
+    const seats = [{ name: profile.name, kind: 'human' }, ...mates.map((n) => ({ name: n, kind: 'human' }))].slice(0, 4);
+    for (let i = 0; seats.length < 4 && i < ai; i++) seats.push({ name: AI_NAMES[i], kind: 'ai' });
+    if (seats.length < 2) { $('monoMsg').textContent = '至少要兩位玩家（可以加電腦）'; $('monoMsg').classList.remove('hidden'); return; }
+    if (monoState && monoState.winner == null && !confirm('目前那一局還沒結束，確定要開新的一局嗎？')) return;
+    const st = newMonoGame(seats, monoRounds);
+    monoState = null;
+    monoAccept(st);
+    monoSend(st);
+    showMonoGame();
+    sfx.chime();
+  });
+
+  $('monoMenu').addEventListener('click', () => showMonoSetup());
+  $('monoBtn').addEventListener('click', () => { sfx.unlock(); openMono(); });
+  const closeMono = () => $('monoModal').classList.add('hidden');
+  $('monoClose').addEventListener('click', closeMono);
+  setInterval(() => { if (!$('monoModal').classList.contains('hidden')) engine?.sendPeg({ k: 'monoHere' }); }, 2000);
+
+  function onMonoMsg(p) {
+    if (p.k === 'monoHere') { monoHere.set(p.pid, Date.now()); return; }
+    if (p.k === 'mono') {
+      const isNew = monoState?.id !== p.st?.id;
+      if (monoAccept(p.st) && isNew && $('monoModal').classList.contains('hidden') && p.st.players.some((x) => x.name === profile.name)) {
+        toast(`${String(p.name || '朋友').slice(0, 12)} 開了一局大富翁，按「大富翁」加入！`, 'info');
+      }
+    }
   }
 
   // ---------------- 邀請 ----------------
