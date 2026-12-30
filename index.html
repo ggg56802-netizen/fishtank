@@ -418,6 +418,17 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .mp small{grid-column:1/3;opacity:.7;font-size:12px}
 .mp.now{background:rgba(253,224,71,.15)}
 .mp.out{opacity:.4}
+.mp{position:relative}
+.cashfx{position:absolute;right:10px;top:2px;font-weight:900;font-size:16px;pointer-events:none;animation:cashup 1.6s ease-out forwards}
+.cashfx.up{color:#4ade80}.cashfx.down{color:#f87171}
+@keyframes cashup{0%{opacity:0;transform:translateY(8px)}15%{opacity:1;transform:translateY(0)}100%{opacity:0;transform:translateY(-22px)}}
+.dice.rolling{animation:dshake .12s linear infinite}
+@keyframes dshake{0%{transform:rotate(-12deg) translateY(-3px)}50%{transform:rotate(10deg) translateY(2px)}100%{transform:rotate(-12deg) translateY(-3px)}}
+.mcell .tk.hop{animation:thop .15s ease-out}
+@keyframes thop{0%{transform:translateY(-10px) scale(1.25)}100%{transform:none}}
+.mcard.fresh{animation:cflip .6s ease-out}
+@keyframes cflip{0%{transform:perspective(500px) rotateY(90deg) scale(.6);opacity:0}60%{transform:perspective(500px) rotateY(-12deg) scale(1.08);opacity:1}100%{transform:none}}
+@keyframes mflash{0%{transform:scale(1.15)}100%{transform:none}}
 .mdetail{background:rgba(255,255,255,.07);border-radius:12px;padding:8px 10px;font-size:13px}
 .mdetail h4{margin:0 0 4px;font-size:16px;display:flex;align-items:center;gap:6px}
 .mdetail p{margin:4px 0}
@@ -582,7 +593,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 // ===== constants.js =====
 const __m_constants = (() => {
 // 版本號：每次更新都要改，用來提醒玩家重新整理
-const VERSION = '2026.12.30-3';
+const VERSION = '2026.12.30-4';
 
 // 遊戲世界使用固定的邏輯座標，Canvas 再依視窗大小等比縮放
 const WORLD = { W: 1200, H: 700, SURFACE: 40, SAND: 640 };
@@ -874,6 +885,29 @@ class Sfx {
     if (!this._ok()) return;
     this._tone({ type: 'sawtooth', f0: 110, f1: 70, dur: 0.6, vol: 0.14 });
     this._noise({ dur: 0.5, vol: 0.15, freq: 500, q: 1, type: 'lowpass' });
+  }
+
+  // 大富翁：骰子、走路、抽卡、警笛
+  dice() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.04, vol: 0.12, freq: 2200 + Math.random() * 1200, q: 3 });
+  }
+
+  step(n = 1) {
+    if (!this._ok()) return;
+    const f = 520 + (n % 8) * 40;
+    this._tone({ type: 'triangle', f0: f, f1: f * 1.3, dur: 0.07, vol: 0.08 });
+  }
+
+  card() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.18, vol: 0.08, freq: 3000, q: 1, type: 'highpass' });
+    [659, 880].forEach((f, i) => this._tone({ f0: f, dur: 0.25, vol: 0.09, delay: 0.12 + i * 0.09 }));
+  }
+
+  siren() {
+    if (!this._ok()) return;
+    [0, 0.22].forEach((d) => this._tone({ type: 'square', f0: 880, f1: 620, dur: 0.2, vol: 0.07, delay: d }));
   }
 
   chime() {
@@ -4321,14 +4355,16 @@ class PegDraw {
     ctx.fillStyle = '#ff9a5c';
     ctx.beginPath(); ctx.moveTo(hx - 26, hy); ctx.lineTo(hx - 42, hy - 12); ctx.lineTo(hx - 42, hy + 12); ctx.fill();
     ctx.restore();
-    this._hpBar(ctx, hx - 40, base + 4, 80, this.run.hp, this.run.maxHp, '#4ade80');
+    this._hpBar(ctx, hx - 40, base + 4, 80, this.run.hp, this.run.maxHp, '#4ade80', 'me', now);
     this._status(ctx, hx - 40, base - 84, [[this.block, '盾', '#e7d3b0'], [this.poison, '毒', '#7bd84a'], [this.burn, '燒', '#ff7043'], [this.thornsTurn + (this.fx?.thorns || 0), '刺', '#ffcc80']]);
 
     for (const f of this.foes) {
       if (f.hp <= 0) continue;
-      const x = slotX(f.pos) + (f.shake > 0 ? Math.sin(now * 90) * 5 : 0);
+      // 攻擊時往前衝一下
+      const lunge = f.lunge > 0 ? Math.sin(((0.35 - f.lunge) / 0.35) * Math.PI) * 46 : 0;
+      const x = slotX(f.pos) + (f.shake > 0 ? Math.sin(now * 90) * 5 : 0) - lunge;
       this._drawFoe(ctx, f, x, base, now);
-      this._hpBar(ctx, x - 36, base + 4, 72, f.hp, f.maxHp, '#ff6b6b');
+      this._hpBar(ctx, x - 36, base + 4, 72, f.hp, f.maxHp, '#ff6b6b', `${f.type}@${f.pos}`, now);
       ctx.font = '700 12px "M PLUS Rounded 1c", system-ui';
       ctx.textAlign = 'center';
       const top = f.boss ? base - 148 : f.elite ? base - 108 : base - 86;
@@ -4490,8 +4526,17 @@ class PegDraw {
     }
   }
 
-  _hpBar(ctx, x, y, w, v, max, color) {
+  // 血條：真正的血量立刻變，白色「殘影」慢慢跟著掉下來
+  _hpBar(ctx, x, y, w, v, max, color, key, now) {
+    const sm = (this._sm ||= {});
+    let d = sm[key];
+    if (!d || d.max !== max) d = sm[key] = { v, max, t: now };
+    const dt = Math.min(0.1, Math.max(0, now - d.t));
+    d.t = now;
+    if (v < d.v) d.v = Math.max(v, d.v - Math.max(max * 0.6, 40) * dt);
+    else d.v = v;
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x, y, w, 12);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(x, y, (w * Math.max(0, d.v)) / max, 12);
     ctx.fillStyle = color; ctx.fillRect(x, y, (w * Math.max(0, v)) / max, 12);
     ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
     ctx.fillText(`${v}/${max}`, x + w / 2, y + 10);
@@ -4570,6 +4615,27 @@ class PegDraw {
       this._orb(ctx, LX, LY, this.current.id, 8);
     }
     if (this.mode === 'shoot') for (const b of this.balls) this._orb(ctx, b.x, b.y, this.shot.O.id, b.r);
+    // 傷害飛向敵人
+    if (this.mode === 'resolve' && this.pending && !this.pending.done && this.foes) {
+      const k = Math.min(1, (this.timer || 0) / 0.45);
+      const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
+      const O = this.shot?.O || {};
+      const tg = this.shot?.aoe ? alive : O.target === 'last' ? alive.slice(-1) : O.target === 'lowest' ? [...alive].sort((a, b) => a.hp - b.hp).slice(0, 1) : alive.slice(0, 1);
+      const dmg = this.pending.dmg;
+      const r = Math.min(26, 8 + Math.sqrt(dmg) * 1.6);
+      for (const f of tg) {
+        const tx = slotX(f.pos), ty = STRIP - 70;
+        const e = k * k * (3 - 2 * k);
+        const px = LX + (tx - LX) * e, py = LY + (ty - LY) * e - Math.sin(e * Math.PI) * 120;
+        ctx.globalAlpha = 0.35;
+        this._orb(ctx, LX + (tx - LX) * e * 0.85, LY + (ty - LY) * e * 0.85 - Math.sin(e * 0.85 * Math.PI) * 120, O.id || 'stone', r * 0.7);
+        ctx.globalAlpha = 1;
+        this._orb(ctx, px, py, O.id || 'stone', r);
+        ctx.font = '900 20px "M PLUS Rounded 1c", system-ui'; ctx.textAlign = 'center';
+        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,20,40,0.8)'; ctx.strokeText(String(dmg), px, py - r - 4);
+        ctx.fillStyle = this.shot?.crit ? '#ffd84a' : '#fff'; ctx.fillText(String(dmg), px, py - r - 4);
+      }
+    }
 
     if (this.shot && (this.mode === 'shoot' || this.mode === 'resolve')) {
       const dmg = this.shotDamage();
@@ -5541,75 +5607,84 @@ class PegGame extends PegDraw {
     return 0;
   }
 
+  // 敵人回合：一隻一隻輪流行動（每隻之間有短暫停頓，看得到誰在做什麼）
   _enemyTurn() {
-    const fx = this.fx;
-    const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
-    for (const f of alive) {
-      if (f.hp <= 0) continue;
-      f.turn++;
-      if (f.poison > 0) {
-        const pd = f.poison + fx.poisonBonus;
-        f.hp = Math.max(0, f.hp - pd);
-        f.poison--;
-        this.text(slotX(f.pos), 70, `毒 -${pd}`, '#7bd84a');
-        if (f.hp <= 0) { this._onKill(f); continue; }
-      }
-      if (f.burn > 0) {
-        const bd = f.burn + fx.burnBonus;
-        f.hp = Math.max(0, f.hp - bd);
-        f.burn = Math.floor(f.burn / 2);
-        this.text(slotX(f.pos), 54, `燒 -${bd}`, '#ff7043');
-        if (f.hp <= 0) { this._onKill(f); continue; }
-      }
-      if (f.frozen > 0) {
-        f.frozen--;
-        if (f.weak > 0) f.weak--;
-        if (f.vuln > 0) f.vuln--;
-        this.text(slotX(f.pos), 70, '冰凍', '#b9f0ff');
-        continue;
-      }
-      if (f.enrage) f.atk += f.enrage;
-      if (f.shieldGain) f.shield += f.shieldGain;
-      if (f.heal) {
-        const hurtOne = this.foes.filter((o) => o.hp > 0 && o.hp < o.maxHp).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-        if (hurtOne) { hurtOne.hp = Math.min(hurtOne.maxHp, hurtOne.hp + f.heal); this.text(slotX(hurtOne.pos), 70, `+${f.heal}`, '#86efac'); }
-      }
-      if (f.summon && f.turn % f.summon[1] === 0 && this.foes.filter((o) => o.hp > 0).length < 5) {
-        const pos = this._freePos(5);
-        if (pos) { this.foes.push(makeFoe(f.summon[0], pos, fx.enemyHp)); this.text(slotX(pos), 60, '召喚！', '#ff9ccb'); }
-      }
-      if (f.bombs && f.turn % f.bombs[1] === 0) {
-        if (fx.enemyBombToGold) { this._convert('g', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '炸彈被拆成沙錢了！', '#ffc93c'); }
-        else { this._convert('b', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '台上出現了炸彈！', '#ffb347'); }
-      }
-      if (f.ink && f.turn % f.ink[1] === 0 && !fx.inkImmune) { this._convert('k', f.ink[0], false); this.text(BW / 2, STRIP + 60, '墨汁蓋住了釘子！', '#a3a3a3'); }
-      const atk = Math.max(0, Math.round(f.atk * (f.weak > 0 ? Math.max(0.2, 0.6 - fx.weakMul) : 1)));
-      if (f.explode) {
-        if (f.pos <= 1) {
-          this.hurtPlayer(atk, f);
-          f.hp = 0;
-          this._burst(slotX(f.pos), 140, '#ffb347', 30);
-          this.text(slotX(f.pos), 70, '自爆！', '#ffb347');
-          continue;
-        }
-      } else if (f.pos <= (f.range || 1)) {
-        this.hurtPlayer(atk, f);
-        if (f.poisonHit && !fx.poisonImmune) this.poison += f.poisonHit;
-        if (f.burnHit) this.burn += f.burnHit;
-        if (f.weak > 0) f.weak--;
-        if (f.vuln > 0) f.vuln--;
-        continue;
-      }
-      if (!f.static && !(fx.slowFoes && f.turn % 2 === 1)) {
-        for (let k = 0; k < (f.speed || 1); k++) {
-          if (f.pos > 1 && !this.foes.some((o) => o !== f && o.hp > 0 && o.pos === f.pos - 1)) f.pos--;
-        }
-      }
-      if (f.weak > 0) f.weak--;
-      if (f.vuln > 0) f.vuln--;
-    }
+    this.enemyQ = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
+    this.enemyT = 0.15;
+  }
+
+  _enemyEnd() {
     this.thornsTurn = 0;
     this.block = 0;
+  }
+
+  _foeAct(f) {
+    const fx = this.fx;
+    if (f.hp <= 0) return;
+    if (f.hp <= 0) return;
+    f.turn++;
+    if (f.poison > 0) {
+      const pd = f.poison + fx.poisonBonus;
+      f.hp = Math.max(0, f.hp - pd);
+      f.poison--;
+      this.text(slotX(f.pos), 70, `毒 -${pd}`, '#7bd84a');
+      if (f.hp <= 0) { this._onKill(f); return; }
+    }
+    if (f.burn > 0) {
+      const bd = f.burn + fx.burnBonus;
+      f.hp = Math.max(0, f.hp - bd);
+      f.burn = Math.floor(f.burn / 2);
+      this.text(slotX(f.pos), 54, `燒 -${bd}`, '#ff7043');
+      if (f.hp <= 0) { this._onKill(f); return; }
+    }
+    if (f.frozen > 0) {
+      f.frozen--;
+      if (f.weak > 0) f.weak--;
+      if (f.vuln > 0) f.vuln--;
+      this.text(slotX(f.pos), 70, '冰凍', '#b9f0ff');
+      return;
+    }
+    if (f.enrage) f.atk += f.enrage;
+    if (f.shieldGain) f.shield += f.shieldGain;
+    if (f.heal) {
+      const hurtOne = this.foes.filter((o) => o.hp > 0 && o.hp < o.maxHp).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      if (hurtOne) { hurtOne.hp = Math.min(hurtOne.maxHp, hurtOne.hp + f.heal); this.text(slotX(hurtOne.pos), 70, `+${f.heal}`, '#86efac'); }
+    }
+    if (f.summon && f.turn % f.summon[1] === 0 && this.foes.filter((o) => o.hp > 0).length < 5) {
+      const pos = this._freePos(5);
+      if (pos) { this.foes.push(makeFoe(f.summon[0], pos, fx.enemyHp)); this.text(slotX(pos), 60, '召喚！', '#ff9ccb'); }
+    }
+    if (f.bombs && f.turn % f.bombs[1] === 0) {
+      if (fx.enemyBombToGold) { this._convert('g', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '炸彈被拆成沙錢了！', '#ffc93c'); }
+      else { this._convert('b', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '台上出現了炸彈！', '#ffb347'); }
+    }
+    if (f.ink && f.turn % f.ink[1] === 0 && !fx.inkImmune) { this._convert('k', f.ink[0], false); this.text(BW / 2, STRIP + 60, '墨汁蓋住了釘子！', '#a3a3a3'); }
+    const atk = Math.max(0, Math.round(f.atk * (f.weak > 0 ? Math.max(0.2, 0.6 - fx.weakMul) : 1)));
+    if (f.explode) {
+      if (f.pos <= 1) {
+        f.lunge = 0.35;
+        this.hurtPlayer(atk, f);
+        f.hp = 0;
+        this._burst(slotX(f.pos), 140, '#ffb347', 30);
+        this.text(slotX(f.pos), 70, '自爆！', '#ffb347');
+        return;
+      }
+    } else if (f.pos <= (f.range || 1)) {
+      f.lunge = 0.35;
+      this.hurtPlayer(atk, f);
+      if (f.poisonHit && !fx.poisonImmune) this.poison += f.poisonHit;
+      if (f.burnHit) this.burn += f.burnHit;
+      if (f.weak > 0) f.weak--;
+      if (f.vuln > 0) f.vuln--;
+      return;
+    }
+    if (!f.static && !(fx.slowFoes && f.turn % 2 === 1)) {
+      for (let k = 0; k < (f.speed || 1); k++) {
+        if (f.pos > 1 && !this.foes.some((o) => o !== f && o.hp > 0 && o.pos === f.pos - 1)) f.pos--;
+      }
+    }
+    if (f.weak > 0) f.weak--;
+    if (f.vuln > 0) f.vuln--;
   }
 
   _playerTurnStart() {
@@ -5648,7 +5723,7 @@ class PegGame extends PegDraw {
     const s = { m: this.mode, aim: Math.round(this.aim * 1000) / 1000, disc: this.discards, sh: Math.round((this.shake || 0) * 100) / 100, bk: this.bucket ? Math.round(this.bucket.x) : 300, tide: Math.round(this.tidePct * 100) / 100, ta: this.tideArmed ? 1 : 0, combo: this.shot && (this.mode === 'shoot' || this.mode === 'resolve') ? this.shot.hits : 0, cg: this.shot?.caught ? 1 : 0, td: this.shot?.tide ? 1 : 0, act: this.act, kind: this.kind, bg: this.bg, block: this.block, poison: this.poison, burn: this.burn, thorns: this.thornsTurn + (this.fx.thorns || 0), hurt: this.hurt > 0 ? 1 : 0 };
     s.foes = (this.foes || []).filter((f) => f.hp > 0).map((f) => ({
       type: f.type, name: f.name, color: f.color, look: f.look, pos: f.pos, hp: f.hp, maxHp: f.maxHp, shield: f.shield, poison: f.poison, burn: f.burn,
-      frozen: f.frozen, weak: f.weak, vuln: f.vuln, armor: f.armor || 0, boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: this.intent(f),
+      frozen: f.frozen, weak: f.weak, vuln: f.vuln, armor: f.armor || 0, ln: f.lunge > 0 ? 1 : 0, boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: this.intent(f),
     }));
     s.pegs = (this.pegs || []).filter((p) => !p.gone).map((p) => [r(p.x), r(p.y), p.type + (p.hit ? 'h' : '') + (p.flash > 0 ? 'f' : '') + (p.type === 'd' && p.hp > 1 ? '2' : '') + (p.bombHits ? '!' : '')]);
     s.rocks = (this.rocks || []).map((k) => [r(k.x), r(k.y), r(k.r)]);
@@ -5681,22 +5756,38 @@ class PegGame extends PegDraw {
       if (!this.balls.length || this.shot.t > 12) this._endShot();
     } else if (this.mode === 'resolve') {
       this.timer += dt;
-      if (this.timer > 0.3 && !this.pending.done) { this.pending.done = true; this._applyDamage(); }
-      if (this.timer > 0.85) {
+      if (this.timer > 0.45 && !this.pending.done) { this.pending.done = true; this._applyDamage(); }
+      if (this.timer > 1.0) {
         if (this.foes.every((f) => f.hp <= 0)) this._win();
         else if (this.run.hp <= 0) this._lose();
         else { this.mode = 'enemy'; this.timer = 0; this._enemyTurn(); }
       }
     } else if (this.mode === 'enemy') {
+      if (this.enemyQ?.length) {
+        this.enemyT -= dt;
+        if (this.enemyT <= 0) {
+          const f = this.enemyQ.shift();
+          const hpBefore = this.run.hp;
+          this._foeAct(f);
+          // 有動作（攻擊、中毒…）的敵人多停一下
+          this.enemyT = this.run.hp !== hpBefore || f.lunge > 0 ? 0.55 : 0.3;
+          if (!this.enemyQ.length) { this._enemyEnd(); this.timer = 0; }
+        }
+        return this._fxTick(dt);
+      }
       this.timer += dt;
-      if (this.timer > 0.7) {
+      if (this.timer > 0.35) {
         if (this.foes.every((f) => f.hp <= 0)) { this._win(); return; }
         if (this.run.hp > 0) this._playerTurnStart();
         if (this.run.hp <= 0) this._lose();
         else { this._nextOrb(); this.mode = 'aim'; this.hooks.onUpdate?.(); this.hooks.onAim?.(); }
       }
     }
-    for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);
+    this._fxTick(dt);
+  }
+
+  _fxTick(dt) {
+    for (const f of this.foes || []) { f.shake = Math.max(0, f.shake - dt); if (f.lunge > 0) f.lunge = Math.max(0, f.lunge - dt); }
     this.hurt = Math.max(0, (this.hurt || 0) - dt);
     for (const p of this.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.t += dt; }
     this.particles = this.particles.filter((p) => p.t < p.life);
@@ -6531,10 +6622,12 @@ class PegWatch extends PegDraw {
       const o = {
         type: str(f.type, 20), name: str(f.name, 12), color: col(f.color), look: str(f.look, 12), pos: Math.max(1, Math.min(5, num(f.pos, 1))),
         hp: num(f.hp), maxHp: Math.max(1, num(f.maxHp, 1)), shield: num(f.shield), poison: num(f.poison), burn: num(f.burn), frozen: num(f.frozen),
-        weak: num(f.weak), vuln: num(f.vuln), armor: num(f.armor), boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: str(f.it, 20), shake: 0,
+        weak: num(f.weak), vuln: num(f.vuln), armor: num(f.armor), boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: str(f.it, 20), shake: 0, lunge: 0,
       };
       const prev = old.get(`${o.type}@${o.pos}`);
       if (prev) o.shake = prev.hp > o.hp ? 0.4 : prev.shake;
+      if (prev) o.lunge = f.ln && !(prev.lunge > 0) && !prev.ln ? 0.35 : prev.lunge;
+      o.ln = !!f.ln;
       return o;
     });
     this.pegs = (Array.isArray(g.pegs) ? g.pegs : []).slice(0, 400).map(([x, y, c]) => {
@@ -6561,7 +6654,7 @@ class PegWatch extends PegDraw {
 
   _tick(dt) {
     for (const b of this.balls) { const k = Math.min(1, dt * 14); b.x += (b.tx - b.x) * k; b.y += (b.ty - b.y) * k; }
-    for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);
+    for (const f of this.foes || []) { f.shake = Math.max(0, f.shake - dt); if (f.lunge > 0) f.lunge = Math.max(0, f.lunge - dt); }
     this.hurt = Math.max(0, (this.hurt || 0) - dt);
     this.shake = Math.max(0, (this.shake || 0) - dt);
     for (const t of this.texts) t.t += dt;
@@ -6714,6 +6807,8 @@ function newGame(seats, maxRounds = 0) {
   };
 }
 
+// 動畫軌跡：記錄這一個動作裡發生的事（擲骰、走路、抽卡…），畫面依序播放
+const tr = (st, e) => { (st.trail ||= []).push(e); if (st.trail.length > 40) st.trail.shift(); };
 const log = (st, t) => { st.log.push(t); if (st.log.length > 60) st.log.splice(0, st.log.length - 60); };
 const cur = (st) => st.players[st.turn];
 const nm = (p) => `${p.token}${p.name}`;
@@ -6812,11 +6907,13 @@ function canManage(st, pi) {
 // ---------------- 移動與落點 ----------------
 function moveTo(st, to, passGo = true) {
   const p = cur(st);
+  tr(st, { t: 'walk', p: st.turn, from: p.pos, to });
   if (passGo && to < p.pos) { p.cash += GO_SALARY; log(st, `${nm(p)} 經過起點，領 ${GO_SALARY}`); }
   p.pos = to;
 }
 
 function sendJail(st, p) {
+  tr(st, { t: 'jump', p: st.players.indexOf(p), to: JAIL });
   p.pos = JAIL;
   p.jail = 1;
   st.doubles = 0;
@@ -6862,10 +6959,11 @@ function drawCard(st, deck) {
   order.push(k);
   const c = list[k];
   st.card = { deck, text: c.text, who: p.name };
+  tr(st, { t: 'card', deck, text: c.text });
   log(st, `${nm(p)} 抽到${deck === 'chance' ? '機會' : '命運'}：${c.text}`);
   switch (c.fx) {
     case 'goto': moveTo(st, c.to); return land(st);
-    case 'back': p.pos = (p.pos + 37) % 40; return land(st);
+    case 'back': tr(st, { t: 'walk', p: pi, from: p.pos, to: (p.pos + 37) % 40, back: true }); p.pos = (p.pos + 37) % 40; return land(st);
     case 'cash': if (c.amt > 0) p.cash += c.amt; else pay(st, pi, -1, -c.amt, '卡片'); return;
     case 'jailCard': p.jailCards++; return;
     case 'jail': return sendJail(st, p);
@@ -6905,6 +7003,7 @@ function roll(st) {
   const p = cur(st);
   const a = die(), b = die();
   st.dice = [a, b];
+  tr(st, { t: 'roll', d: [a, b] });
   st.card = null;
   const dbl = a === b;
   if (p.jail) {
@@ -6964,6 +7063,7 @@ function buy(st) {
   if (st.phase !== 'buy' || st.own[i] || p.cash < s.price) return false;
   p.cash -= s.price;
   st.own[i] = { p: st.turn, h: 0, m: false };
+  tr(st, { t: 'buy', i });
   log(st, `${nm(p)} 買下 ${s.n}（${s.price}）`);
   st.phase = 'manage';
   return true;
@@ -6982,6 +7082,7 @@ function build(st, pi, i) {
   st.players[pi].cash -= s.hc;
   if (o.h === 4) { st.hotels--; st.houses += 4; } else st.houses--;
   o.h++;
+  tr(st, { t: 'build', i });
   log(st, `${nm(st.players[pi])} 在 ${s.n} 蓋了${o.h === 5 ? '旅館' : `第 ${o.h} 棟房子`}`);
   return true;
 }
@@ -7047,6 +7148,7 @@ function bankrupt(st) {
   p.cash = 0;
   p.out = true;
   p.jailCards = 0;
+  tr(st, { t: 'bust', p: from });
   log(st, `💥 ${nm(p)} 破產了！${to >= 0 ? `財產全歸 ${nm(st.players[to])}` : '財產收歸銀行'}`);
   st.debt = null;
   st.phase = 'manage';
@@ -7176,48 +7278,155 @@ class MonoView {
   // opts: { root, me(): 名字, online(): Set<名字>, isRunner(): bool, send(st), onOver(st), onNew() }
   constructor(opts) {
     this.o = opts;
-    this.st = null;
+    this.st = null;      // 最新的狀態（用來行動）
+    this.shown = null;   // 畫面上正在顯示的狀態（動畫播完才會追上）
+    this.q = [];
+    this.busy = false;
+    this.disp = null;    // 動畫中的暫時顯示：{ pos, dice, card, flash }
     this.sel = null;
     this.proxy = null; // 幫不在線上的隊友代打 { seat, round }
     this.timer = setInterval(() => this._tick(), 750);
   }
 
-  destroy() { clearInterval(this.timer); }
+  destroy() { clearInterval(this.timer); this.dead = true; }
 
   setState(st) {
-    const was = this.st;
     this.st = st;
-    if (was && st && was.id === st.id && was.dice.join() !== st.dice.join() && st.dice[0]) sfx.tap();
-    this.render();
+    if (!st || !this.shown || st.id !== this.shown.id) {
+      this.q = [];
+      this.shown = st;
+      this.disp = null;
+      this.render();
+      return;
+    }
+    this.q.push(st);
+    this._pump();
   }
 
-  // 執行一個動作；成功就更新版本號、重畫、廣播
+  // 執行一個動作；成功就更新版本號、廣播，然後播放動畫
   act(fn) {
-    const st = this.st;
-    if (!st) return;
-    const wasOver = st.winner != null;
-    const ok = fn(st);
+    if (!this.st || this.busy || this.q.length) return;
+    const next = JSON.parse(JSON.stringify(this.st));
+    const wasOver = next.winner != null;
+    next.trail = [];
+    const ok = fn(next);
     if (!ok) return;
-    st.seq++;
-    this.render();
-    this.o.send(st);
-    if (!wasOver && st.winner != null) this.o.onOver(st);
+    next.seq++;
+    this.st = next;
+    this.o.send(next);
+    if (!wasOver && next.winner != null) this.o.onOver(next);
+    this.q.push(next);
+    this._pump();
+  }
+
+  // ---------------- 動畫 ----------------
+  async _pump() {
+    if (this.busy) return;
+    while (this.q.length && !this.dead) {
+      const next = this.q.shift();
+      const prev = this.shown;
+      this.busy = true;
+      try { await this._animate(prev, next); } catch (e) { console.error(e); }
+      this.shown = next;
+      this.disp = null;
+      this.busy = false;
+      this.render();
+      this._effects(prev, next);
+    }
+  }
+
+  _sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+  async _animate(prev, next) {
+    const trail = next.seq === prev.seq + 1 ? next.trail || [] : [];
+    this.disp = { pos: prev.players.map((p) => p.pos), dice: prev.dice, card: null, flash: null, money: prev.players.map((p) => p.cash) };
+    const draw = () => { this.shown = { ...next, players: next.players.map((p, i) => ({ ...p, pos: this.disp.pos[i], cash: this.disp.money[i] })), dice: this.disp.dice, card: this.disp.card, log: prev.log }; this.render(); };
+    for (const e of trail) {
+      if (this.dead) return;
+      if (e.t === 'roll') {
+        for (let k = 0; k < 9; k++) {
+          this.disp.dice = [1 + Math.floor(Math.random() * 6), 1 + Math.floor(Math.random() * 6)];
+          this.disp.rolling = true;
+          draw();
+          sfx.dice();
+          await this._sleep(60 + k * 9);
+        }
+        this.disp.rolling = false;
+        this.disp.dice = e.d;
+        draw();
+        await this._sleep(e.d[0] === e.d[1] ? 450 : 250);
+      } else if (e.t === 'walk') {
+        const n = e.back ? 3 : (e.to - e.from + 40) % 40;
+        const dir = e.back ? -1 : 1;
+        const delay = n > 12 ? 70 : 150;
+        for (let k = 1; k <= n; k++) {
+          this.disp.pos[e.p] = (e.from + dir * k + 40) % 40;
+          if (this.disp.pos[e.p] === 0 && !e.back) this.disp.money[e.p] += 200;
+          this.disp.hop = e.p;
+          draw();
+          sfx.step(k);
+          await this._sleep(delay);
+        }
+        this.disp.hop = null;
+        await this._sleep(150);
+      } else if (e.t === 'jump') {
+        this.disp.flash = { i: this.disp.pos[e.p], color: '#ef4444' };
+        draw();
+        sfx.siren();
+        await this._sleep(350);
+        this.disp.pos[e.p] = e.to;
+        this.disp.flash = { i: e.to, color: '#ef4444' };
+        draw();
+        await this._sleep(450);
+        this.disp.flash = null;
+      } else if (e.t === 'card') {
+        this.disp.card = { deck: e.deck, text: e.text, fresh: true };
+        draw();
+        sfx.card();
+        await this._sleep(1700);
+        this.disp.card.fresh = false;
+      } else if (e.t === 'buy' || e.t === 'build') {
+        this.disp.flash = { i: e.i, color: '#fde047' };
+        draw();
+        sfx.buy();
+        await this._sleep(450);
+        this.disp.flash = null;
+      } else if (e.t === 'bust') {
+        sfx.siren();
+        await this._sleep(600);
+      }
+    }
+  }
+
+  // 動畫結束後：現金變化飄字
+  _effects(prev, next) {
+    if (!prev || prev.id !== next.id) return;
+    const rows = this.o.root.querySelectorAll('.mp');
+    next.players.forEach((p, i) => {
+      const d = p.cash - prev.players[i].cash;
+      if (!d || !rows[i]) return;
+      const el = h('span', { class: `cashfx ${d > 0 ? 'up' : 'down'}` }, `${d > 0 ? '+' : ''}${d}`);
+      rows[i].append(el);
+      setTimeout(() => el.remove(), 1600);
+    });
+    if (next.players.some((p, i) => p.cash > prev.players[i].cash)) sfx.coin();
+    if (next.winner != null && prev.winner == null) sfx.chime();
   }
 
   actorSeat() {
-    const st = this.st;
+    const st = this.shown || this.st;
     if (!st || st.winner != null) return -1;
     return st.phase === 'debt' ? st.debt.from : st.turn;
   }
 
   isMine(seat) {
-    const p = this.st?.players[seat];
+    const p = (this.shown || this.st)?.players[seat];
     return !!p && p.kind === 'human' && p.name === this.o.me();
   }
 
   _tick() {
     const st = this.st;
-    if (!st || st.winner != null) return;
+    if (!st || st.winner != null || this.busy || this.q.length) return;
     const seat = this.actorSeat();
     const p = st.players[seat];
     if (!p) return;
@@ -7228,7 +7437,7 @@ class MonoView {
 
   // ---------------- 畫面 ----------------
   render() {
-    const st = this.st, root = this.o.root;
+    const st = this.shown, root = this.o.root;
     if (!st) { root.replaceChildren(); return; }
     const board = h('div', { class: 'mboard' });
     SQUARES.forEach((s, i) => board.append(this._cell(s, i)));
@@ -7237,7 +7446,8 @@ class MonoView {
   }
 
   _cell(s, i) {
-    const st = this.st;
+    const st = this.shown;
+    const fl = this.disp?.flash?.i === i ? this.disp.flash.color : null;
     const [r, c] = cellPos(i);
     const o = st.own[i];
     const corner = i % 10 === 0;
@@ -7246,25 +7456,25 @@ class MonoView {
     kids.push(h('span', { class: 'nm' }, ICON[s.t] ? h('b', {}, ICON[s.t]) : null, s.t === 'util' ? (i === 12 ? '⚡' : '💧') : null, s.n));
     if (BUYABLE(i) && !o) kids.push(h('span', { class: 'pr' }, `$${s.price}`));
     if (o?.h) kids.push(h('span', { class: 'hs' }, o.h === 5 ? '🏨' : '🏠'.repeat(o.h)));
-    const toks = st.players.map((p, k) => (!p.out && p.pos === i ? h('span', { class: `tk${k === st.turn ? ' now' : ''}`, title: p.name }, p.token) : null)).filter(Boolean);
+    const toks = st.players.map((p, k) => (!p.out && p.pos === i ? h('span', { class: `tk${k === st.turn ? ' now' : ''}${this.disp?.hop === k ? ' hop' : ''}`, title: p.name }, p.token) : null)).filter(Boolean);
     if (toks.length) kids.push(h('span', { class: 'toks' }, toks));
     const owner = o ? st.players[o.p] : null;
     return h('button', {
       type: 'button',
       class: `mcell s-${side(i)}${corner ? ' corner' : ''}${o?.m ? ' mort' : ''}${this.sel === i ? ' sel' : ''}${cur(st).pos === i ? ' here' : ''}`,
-      style: `grid-row:${r};grid-column:${c};${owner ? `box-shadow:inset 0 0 0 3px ${owner.color}` : ''}`,
+      style: `grid-row:${r};grid-column:${c};${owner ? `box-shadow:inset 0 0 0 3px ${owner.color}` : ''}${fl ? `;outline:4px solid ${fl};z-index:4;animation:mflash .45s ease-out` : ''}`,
       onclick: () => { this.sel = this.sel === i ? null : i; this.render(); },
       'aria-label': s.n,
     }, kids);
   }
 
   _center() {
-    const st = this.st;
+    const st = this.shown;
     const p = cur(st);
     const seat = this.actorSeat();
     const mine = this.isMine(seat);
     const kids = [h('div', { class: 'mtitle' }, '深海大富翁', h('small', {}, `第 ${st.round} 回合${st.maxRounds ? ` / ${st.maxRounds}` : ''}`))];
-    kids.push(h('div', { class: 'dice' }, st.dice[0] ? `${DICE[st.dice[0]]}${DICE[st.dice[1]]}` : '🎲🎲'));
+    kids.push(h('div', { class: `dice${this.disp?.rolling ? ' rolling' : ''}` }, st.dice[0] ? `${DICE[st.dice[0]]}${DICE[st.dice[1]]}` : '🎲🎲'));
     if (st.winner != null) {
       const w = st.players[st.winner];
       kids.push(h('div', { class: 'mturn', style: `color:${w.color}` }, `🏆 ${w.token}${w.name} 獲勝！`));
@@ -7273,15 +7483,15 @@ class MonoView {
       const ap = st.players[seat];
       kids.push(h('div', { class: 'mturn', style: `color:${ap.color}` },
         st.phase === 'debt' ? `${ap.token}${ap.name} 欠錢了！` : `輪到 ${p.token}${p.name}${p.jail ? '（在監獄）' : ''}`));
-      if (st.card) kids.push(h('div', { class: `mcard ${st.card.deck}` }, h('b', {}, st.card.deck === 'chance' ? '機會' : '命運'), st.card.text));
-      kids.push(this._buttons(seat, mine));
+      if (st.card) kids.push(h('div', { class: `mcard ${st.card.deck}${st.card.fresh ? ' fresh' : ''}` }, h('b', {}, st.card.deck === 'chance' ? '機會' : '命運'), st.card.text));
+      kids.push(this.busy || this.q.length ? h('div', { class: 'mbtns' }, h('span', { class: 'mwait' }, '…')) : this._buttons(seat, mine));
     }
     kids.push(h('div', { class: 'mlog' }, st.log.slice(-4).map((t) => h('div', {}, t))));
     return h('div', { class: 'mcenter' }, kids);
   }
 
   _buttons(seat, mine) {
-    const st = this.st, p = st.players[seat];
+    const st = this.shown, p = st.players[seat];
     const B = (label, fn, opt = {}) => h('button', { type: 'button', class: opt.primary ? 'primary' : '', disabled: opt.disabled, onclick: () => this.act(fn) }, label);
     if (!mine) {
       const human = p.kind === 'human';
@@ -7317,7 +7527,7 @@ class MonoView {
   }
 
   _sidebar() {
-    const st = this.st;
+    const st = this.shown;
     const kids = [];
     kids.push(h('div', { class: 'mplayers' }, st.players.map((p, i) => h('div', {
       class: `mp${i === st.turn && st.winner == null ? ' now' : ''}${p.out ? ' out' : ''}`, style: `border-color:${p.color}`,
@@ -7331,7 +7541,7 @@ class MonoView {
   }
 
   _detail(i) {
-    const st = this.st, s = SQUARES[i], o = st.own[i];
+    const st = this.shown, s = SQUARES[i], o = st.own[i];
     const kids = [h('h4', {}, s.t === 'prop' ? h('i', { class: 'dot', style: `background:${GROUPS[s.g].color}` }) : null, s.n)];
     if (!BUYABLE(i)) {
       const desc = { go: `經過或停在這裡領 200`, chance: '抽一張機會卡', chest: '抽一張命運卡', tax: `付 ${s.amt}`, jail: '只是路過探訪；被抓進來要擲出雙數、付 50 或用出獄卡才能出去（最多關三回合）', park: '休息一下，什麼事都不會發生', gojail: '直接進監獄，不經過起點' }[s.t];

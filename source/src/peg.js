@@ -920,75 +920,84 @@ export class PegGame extends PegDraw {
     return 0;
   }
 
+  // 敵人回合：一隻一隻輪流行動（每隻之間有短暫停頓，看得到誰在做什麼）
   _enemyTurn() {
-    const fx = this.fx;
-    const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
-    for (const f of alive) {
-      if (f.hp <= 0) continue;
-      f.turn++;
-      if (f.poison > 0) {
-        const pd = f.poison + fx.poisonBonus;
-        f.hp = Math.max(0, f.hp - pd);
-        f.poison--;
-        this.text(slotX(f.pos), 70, `毒 -${pd}`, '#7bd84a');
-        if (f.hp <= 0) { this._onKill(f); continue; }
-      }
-      if (f.burn > 0) {
-        const bd = f.burn + fx.burnBonus;
-        f.hp = Math.max(0, f.hp - bd);
-        f.burn = Math.floor(f.burn / 2);
-        this.text(slotX(f.pos), 54, `燒 -${bd}`, '#ff7043');
-        if (f.hp <= 0) { this._onKill(f); continue; }
-      }
-      if (f.frozen > 0) {
-        f.frozen--;
-        if (f.weak > 0) f.weak--;
-        if (f.vuln > 0) f.vuln--;
-        this.text(slotX(f.pos), 70, '冰凍', '#b9f0ff');
-        continue;
-      }
-      if (f.enrage) f.atk += f.enrage;
-      if (f.shieldGain) f.shield += f.shieldGain;
-      if (f.heal) {
-        const hurtOne = this.foes.filter((o) => o.hp > 0 && o.hp < o.maxHp).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
-        if (hurtOne) { hurtOne.hp = Math.min(hurtOne.maxHp, hurtOne.hp + f.heal); this.text(slotX(hurtOne.pos), 70, `+${f.heal}`, '#86efac'); }
-      }
-      if (f.summon && f.turn % f.summon[1] === 0 && this.foes.filter((o) => o.hp > 0).length < 5) {
-        const pos = this._freePos(5);
-        if (pos) { this.foes.push(makeFoe(f.summon[0], pos, fx.enemyHp)); this.text(slotX(pos), 60, '召喚！', '#ff9ccb'); }
-      }
-      if (f.bombs && f.turn % f.bombs[1] === 0) {
-        if (fx.enemyBombToGold) { this._convert('g', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '炸彈被拆成沙錢了！', '#ffc93c'); }
-        else { this._convert('b', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '台上出現了炸彈！', '#ffb347'); }
-      }
-      if (f.ink && f.turn % f.ink[1] === 0 && !fx.inkImmune) { this._convert('k', f.ink[0], false); this.text(BW / 2, STRIP + 60, '墨汁蓋住了釘子！', '#a3a3a3'); }
-      const atk = Math.max(0, Math.round(f.atk * (f.weak > 0 ? Math.max(0.2, 0.6 - fx.weakMul) : 1)));
-      if (f.explode) {
-        if (f.pos <= 1) {
-          this.hurtPlayer(atk, f);
-          f.hp = 0;
-          this._burst(slotX(f.pos), 140, '#ffb347', 30);
-          this.text(slotX(f.pos), 70, '自爆！', '#ffb347');
-          continue;
-        }
-      } else if (f.pos <= (f.range || 1)) {
-        this.hurtPlayer(atk, f);
-        if (f.poisonHit && !fx.poisonImmune) this.poison += f.poisonHit;
-        if (f.burnHit) this.burn += f.burnHit;
-        if (f.weak > 0) f.weak--;
-        if (f.vuln > 0) f.vuln--;
-        continue;
-      }
-      if (!f.static && !(fx.slowFoes && f.turn % 2 === 1)) {
-        for (let k = 0; k < (f.speed || 1); k++) {
-          if (f.pos > 1 && !this.foes.some((o) => o !== f && o.hp > 0 && o.pos === f.pos - 1)) f.pos--;
-        }
-      }
-      if (f.weak > 0) f.weak--;
-      if (f.vuln > 0) f.vuln--;
-    }
+    this.enemyQ = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
+    this.enemyT = 0.15;
+  }
+
+  _enemyEnd() {
     this.thornsTurn = 0;
     this.block = 0;
+  }
+
+  _foeAct(f) {
+    const fx = this.fx;
+    if (f.hp <= 0) return;
+    if (f.hp <= 0) return;
+    f.turn++;
+    if (f.poison > 0) {
+      const pd = f.poison + fx.poisonBonus;
+      f.hp = Math.max(0, f.hp - pd);
+      f.poison--;
+      this.text(slotX(f.pos), 70, `毒 -${pd}`, '#7bd84a');
+      if (f.hp <= 0) { this._onKill(f); return; }
+    }
+    if (f.burn > 0) {
+      const bd = f.burn + fx.burnBonus;
+      f.hp = Math.max(0, f.hp - bd);
+      f.burn = Math.floor(f.burn / 2);
+      this.text(slotX(f.pos), 54, `燒 -${bd}`, '#ff7043');
+      if (f.hp <= 0) { this._onKill(f); return; }
+    }
+    if (f.frozen > 0) {
+      f.frozen--;
+      if (f.weak > 0) f.weak--;
+      if (f.vuln > 0) f.vuln--;
+      this.text(slotX(f.pos), 70, '冰凍', '#b9f0ff');
+      return;
+    }
+    if (f.enrage) f.atk += f.enrage;
+    if (f.shieldGain) f.shield += f.shieldGain;
+    if (f.heal) {
+      const hurtOne = this.foes.filter((o) => o.hp > 0 && o.hp < o.maxHp).sort((a, b) => a.hp / a.maxHp - b.hp / b.maxHp)[0];
+      if (hurtOne) { hurtOne.hp = Math.min(hurtOne.maxHp, hurtOne.hp + f.heal); this.text(slotX(hurtOne.pos), 70, `+${f.heal}`, '#86efac'); }
+    }
+    if (f.summon && f.turn % f.summon[1] === 0 && this.foes.filter((o) => o.hp > 0).length < 5) {
+      const pos = this._freePos(5);
+      if (pos) { this.foes.push(makeFoe(f.summon[0], pos, fx.enemyHp)); this.text(slotX(pos), 60, '召喚！', '#ff9ccb'); }
+    }
+    if (f.bombs && f.turn % f.bombs[1] === 0) {
+      if (fx.enemyBombToGold) { this._convert('g', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '炸彈被拆成沙錢了！', '#ffc93c'); }
+      else { this._convert('b', f.bombs[0], false); this.text(BW / 2, STRIP + 60, '台上出現了炸彈！', '#ffb347'); }
+    }
+    if (f.ink && f.turn % f.ink[1] === 0 && !fx.inkImmune) { this._convert('k', f.ink[0], false); this.text(BW / 2, STRIP + 60, '墨汁蓋住了釘子！', '#a3a3a3'); }
+    const atk = Math.max(0, Math.round(f.atk * (f.weak > 0 ? Math.max(0.2, 0.6 - fx.weakMul) : 1)));
+    if (f.explode) {
+      if (f.pos <= 1) {
+        f.lunge = 0.35;
+        this.hurtPlayer(atk, f);
+        f.hp = 0;
+        this._burst(slotX(f.pos), 140, '#ffb347', 30);
+        this.text(slotX(f.pos), 70, '自爆！', '#ffb347');
+        return;
+      }
+    } else if (f.pos <= (f.range || 1)) {
+      f.lunge = 0.35;
+      this.hurtPlayer(atk, f);
+      if (f.poisonHit && !fx.poisonImmune) this.poison += f.poisonHit;
+      if (f.burnHit) this.burn += f.burnHit;
+      if (f.weak > 0) f.weak--;
+      if (f.vuln > 0) f.vuln--;
+      return;
+    }
+    if (!f.static && !(fx.slowFoes && f.turn % 2 === 1)) {
+      for (let k = 0; k < (f.speed || 1); k++) {
+        if (f.pos > 1 && !this.foes.some((o) => o !== f && o.hp > 0 && o.pos === f.pos - 1)) f.pos--;
+      }
+    }
+    if (f.weak > 0) f.weak--;
+    if (f.vuln > 0) f.vuln--;
   }
 
   _playerTurnStart() {
@@ -1027,7 +1036,7 @@ export class PegGame extends PegDraw {
     const s = { m: this.mode, aim: Math.round(this.aim * 1000) / 1000, disc: this.discards, sh: Math.round((this.shake || 0) * 100) / 100, bk: this.bucket ? Math.round(this.bucket.x) : 300, tide: Math.round(this.tidePct * 100) / 100, ta: this.tideArmed ? 1 : 0, combo: this.shot && (this.mode === 'shoot' || this.mode === 'resolve') ? this.shot.hits : 0, cg: this.shot?.caught ? 1 : 0, td: this.shot?.tide ? 1 : 0, act: this.act, kind: this.kind, bg: this.bg, block: this.block, poison: this.poison, burn: this.burn, thorns: this.thornsTurn + (this.fx.thorns || 0), hurt: this.hurt > 0 ? 1 : 0 };
     s.foes = (this.foes || []).filter((f) => f.hp > 0).map((f) => ({
       type: f.type, name: f.name, color: f.color, look: f.look, pos: f.pos, hp: f.hp, maxHp: f.maxHp, shield: f.shield, poison: f.poison, burn: f.burn,
-      frozen: f.frozen, weak: f.weak, vuln: f.vuln, armor: f.armor || 0, boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: this.intent(f),
+      frozen: f.frozen, weak: f.weak, vuln: f.vuln, armor: f.armor || 0, ln: f.lunge > 0 ? 1 : 0, boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: this.intent(f),
     }));
     s.pegs = (this.pegs || []).filter((p) => !p.gone).map((p) => [r(p.x), r(p.y), p.type + (p.hit ? 'h' : '') + (p.flash > 0 ? 'f' : '') + (p.type === 'd' && p.hp > 1 ? '2' : '') + (p.bombHits ? '!' : '')]);
     s.rocks = (this.rocks || []).map((k) => [r(k.x), r(k.y), r(k.r)]);
@@ -1060,22 +1069,38 @@ export class PegGame extends PegDraw {
       if (!this.balls.length || this.shot.t > 12) this._endShot();
     } else if (this.mode === 'resolve') {
       this.timer += dt;
-      if (this.timer > 0.3 && !this.pending.done) { this.pending.done = true; this._applyDamage(); }
-      if (this.timer > 0.85) {
+      if (this.timer > 0.45 && !this.pending.done) { this.pending.done = true; this._applyDamage(); }
+      if (this.timer > 1.0) {
         if (this.foes.every((f) => f.hp <= 0)) this._win();
         else if (this.run.hp <= 0) this._lose();
         else { this.mode = 'enemy'; this.timer = 0; this._enemyTurn(); }
       }
     } else if (this.mode === 'enemy') {
+      if (this.enemyQ?.length) {
+        this.enemyT -= dt;
+        if (this.enemyT <= 0) {
+          const f = this.enemyQ.shift();
+          const hpBefore = this.run.hp;
+          this._foeAct(f);
+          // 有動作（攻擊、中毒…）的敵人多停一下
+          this.enemyT = this.run.hp !== hpBefore || f.lunge > 0 ? 0.55 : 0.3;
+          if (!this.enemyQ.length) { this._enemyEnd(); this.timer = 0; }
+        }
+        return this._fxTick(dt);
+      }
       this.timer += dt;
-      if (this.timer > 0.7) {
+      if (this.timer > 0.35) {
         if (this.foes.every((f) => f.hp <= 0)) { this._win(); return; }
         if (this.run.hp > 0) this._playerTurnStart();
         if (this.run.hp <= 0) this._lose();
         else { this._nextOrb(); this.mode = 'aim'; this.hooks.onUpdate?.(); this.hooks.onAim?.(); }
       }
     }
-    for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);
+    this._fxTick(dt);
+  }
+
+  _fxTick(dt) {
+    for (const f of this.foes || []) { f.shake = Math.max(0, f.shake - dt); if (f.lunge > 0) f.lunge = Math.max(0, f.lunge - dt); }
     this.hurt = Math.max(0, (this.hurt || 0) - dt);
     for (const p of this.particles) { p.x += p.vx * dt; p.y += p.vy * dt; p.vy += 300 * dt; p.t += dt; }
     this.particles = this.particles.filter((p) => p.t < p.life);

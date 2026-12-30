@@ -69,14 +69,16 @@ export class PegDraw {
     ctx.fillStyle = '#ff9a5c';
     ctx.beginPath(); ctx.moveTo(hx - 26, hy); ctx.lineTo(hx - 42, hy - 12); ctx.lineTo(hx - 42, hy + 12); ctx.fill();
     ctx.restore();
-    this._hpBar(ctx, hx - 40, base + 4, 80, this.run.hp, this.run.maxHp, '#4ade80');
+    this._hpBar(ctx, hx - 40, base + 4, 80, this.run.hp, this.run.maxHp, '#4ade80', 'me', now);
     this._status(ctx, hx - 40, base - 84, [[this.block, '盾', '#e7d3b0'], [this.poison, '毒', '#7bd84a'], [this.burn, '燒', '#ff7043'], [this.thornsTurn + (this.fx?.thorns || 0), '刺', '#ffcc80']]);
 
     for (const f of this.foes) {
       if (f.hp <= 0) continue;
-      const x = slotX(f.pos) + (f.shake > 0 ? Math.sin(now * 90) * 5 : 0);
+      // 攻擊時往前衝一下
+      const lunge = f.lunge > 0 ? Math.sin(((0.35 - f.lunge) / 0.35) * Math.PI) * 46 : 0;
+      const x = slotX(f.pos) + (f.shake > 0 ? Math.sin(now * 90) * 5 : 0) - lunge;
       this._drawFoe(ctx, f, x, base, now);
-      this._hpBar(ctx, x - 36, base + 4, 72, f.hp, f.maxHp, '#ff6b6b');
+      this._hpBar(ctx, x - 36, base + 4, 72, f.hp, f.maxHp, '#ff6b6b', `${f.type}@${f.pos}`, now);
       ctx.font = '700 12px "M PLUS Rounded 1c", system-ui';
       ctx.textAlign = 'center';
       const top = f.boss ? base - 148 : f.elite ? base - 108 : base - 86;
@@ -238,8 +240,17 @@ export class PegDraw {
     }
   }
 
-  _hpBar(ctx, x, y, w, v, max, color) {
+  // 血條：真正的血量立刻變，白色「殘影」慢慢跟著掉下來
+  _hpBar(ctx, x, y, w, v, max, color, key, now) {
+    const sm = (this._sm ||= {});
+    let d = sm[key];
+    if (!d || d.max !== max) d = sm[key] = { v, max, t: now };
+    const dt = Math.min(0.1, Math.max(0, now - d.t));
+    d.t = now;
+    if (v < d.v) d.v = Math.max(v, d.v - Math.max(max * 0.6, 40) * dt);
+    else d.v = v;
     ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(x, y, w, 12);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)'; ctx.fillRect(x, y, (w * Math.max(0, d.v)) / max, 12);
     ctx.fillStyle = color; ctx.fillRect(x, y, (w * Math.max(0, v)) / max, 12);
     ctx.font = '700 10px system-ui'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
     ctx.fillText(`${v}/${max}`, x + w / 2, y + 10);
@@ -318,6 +329,27 @@ export class PegDraw {
       this._orb(ctx, LX, LY, this.current.id, 8);
     }
     if (this.mode === 'shoot') for (const b of this.balls) this._orb(ctx, b.x, b.y, this.shot.O.id, b.r);
+    // 傷害飛向敵人
+    if (this.mode === 'resolve' && this.pending && !this.pending.done && this.foes) {
+      const k = Math.min(1, (this.timer || 0) / 0.45);
+      const alive = this.foes.filter((f) => f.hp > 0).sort((a, b) => a.pos - b.pos);
+      const O = this.shot?.O || {};
+      const tg = this.shot?.aoe ? alive : O.target === 'last' ? alive.slice(-1) : O.target === 'lowest' ? [...alive].sort((a, b) => a.hp - b.hp).slice(0, 1) : alive.slice(0, 1);
+      const dmg = this.pending.dmg;
+      const r = Math.min(26, 8 + Math.sqrt(dmg) * 1.6);
+      for (const f of tg) {
+        const tx = slotX(f.pos), ty = STRIP - 70;
+        const e = k * k * (3 - 2 * k);
+        const px = LX + (tx - LX) * e, py = LY + (ty - LY) * e - Math.sin(e * Math.PI) * 120;
+        ctx.globalAlpha = 0.35;
+        this._orb(ctx, LX + (tx - LX) * e * 0.85, LY + (ty - LY) * e * 0.85 - Math.sin(e * 0.85 * Math.PI) * 120, O.id || 'stone', r * 0.7);
+        ctx.globalAlpha = 1;
+        this._orb(ctx, px, py, O.id || 'stone', r);
+        ctx.font = '900 20px "M PLUS Rounded 1c", system-ui'; ctx.textAlign = 'center';
+        ctx.lineWidth = 4; ctx.strokeStyle = 'rgba(0,20,40,0.8)'; ctx.strokeText(String(dmg), px, py - r - 4);
+        ctx.fillStyle = this.shot?.crit ? '#ffd84a' : '#fff'; ctx.fillText(String(dmg), px, py - r - 4);
+      }
+    }
 
     if (this.shot && (this.mode === 'shoot' || this.mode === 'resolve')) {
       const dmg = this.shotDamage();

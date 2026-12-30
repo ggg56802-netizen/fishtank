@@ -138,6 +138,8 @@ export function newGame(seats, maxRounds = 0) {
   };
 }
 
+// 動畫軌跡：記錄這一個動作裡發生的事（擲骰、走路、抽卡…），畫面依序播放
+const tr = (st, e) => { (st.trail ||= []).push(e); if (st.trail.length > 40) st.trail.shift(); };
 const log = (st, t) => { st.log.push(t); if (st.log.length > 60) st.log.splice(0, st.log.length - 60); };
 export const cur = (st) => st.players[st.turn];
 const nm = (p) => `${p.token}${p.name}`;
@@ -236,11 +238,13 @@ export function canManage(st, pi) {
 // ---------------- 移動與落點 ----------------
 function moveTo(st, to, passGo = true) {
   const p = cur(st);
+  tr(st, { t: 'walk', p: st.turn, from: p.pos, to });
   if (passGo && to < p.pos) { p.cash += GO_SALARY; log(st, `${nm(p)} 經過起點，領 ${GO_SALARY}`); }
   p.pos = to;
 }
 
 function sendJail(st, p) {
+  tr(st, { t: 'jump', p: st.players.indexOf(p), to: JAIL });
   p.pos = JAIL;
   p.jail = 1;
   st.doubles = 0;
@@ -286,10 +290,11 @@ function drawCard(st, deck) {
   order.push(k);
   const c = list[k];
   st.card = { deck, text: c.text, who: p.name };
+  tr(st, { t: 'card', deck, text: c.text });
   log(st, `${nm(p)} 抽到${deck === 'chance' ? '機會' : '命運'}：${c.text}`);
   switch (c.fx) {
     case 'goto': moveTo(st, c.to); return land(st);
-    case 'back': p.pos = (p.pos + 37) % 40; return land(st);
+    case 'back': tr(st, { t: 'walk', p: pi, from: p.pos, to: (p.pos + 37) % 40, back: true }); p.pos = (p.pos + 37) % 40; return land(st);
     case 'cash': if (c.amt > 0) p.cash += c.amt; else pay(st, pi, -1, -c.amt, '卡片'); return;
     case 'jailCard': p.jailCards++; return;
     case 'jail': return sendJail(st, p);
@@ -329,6 +334,7 @@ export function roll(st) {
   const p = cur(st);
   const a = die(), b = die();
   st.dice = [a, b];
+  tr(st, { t: 'roll', d: [a, b] });
   st.card = null;
   const dbl = a === b;
   if (p.jail) {
@@ -388,6 +394,7 @@ export function buy(st) {
   if (st.phase !== 'buy' || st.own[i] || p.cash < s.price) return false;
   p.cash -= s.price;
   st.own[i] = { p: st.turn, h: 0, m: false };
+  tr(st, { t: 'buy', i });
   log(st, `${nm(p)} 買下 ${s.n}（${s.price}）`);
   st.phase = 'manage';
   return true;
@@ -406,6 +413,7 @@ export function build(st, pi, i) {
   st.players[pi].cash -= s.hc;
   if (o.h === 4) { st.hotels--; st.houses += 4; } else st.houses--;
   o.h++;
+  tr(st, { t: 'build', i });
   log(st, `${nm(st.players[pi])} 在 ${s.n} 蓋了${o.h === 5 ? '旅館' : `第 ${o.h} 棟房子`}`);
   return true;
 }
@@ -471,6 +479,7 @@ export function bankrupt(st) {
   p.cash = 0;
   p.out = true;
   p.jailCards = 0;
+  tr(st, { t: 'bust', p: from });
   log(st, `💥 ${nm(p)} 破產了！${to >= 0 ? `財產全歸 ${nm(st.players[to])}` : '財產收歸銀行'}`);
   st.debt = null;
   st.phase = 'manage';

@@ -167,6 +167,29 @@ class Sfx {
     this._noise({ dur: 0.5, vol: 0.15, freq: 500, q: 1, type: 'lowpass' });
   }
 
+  // 大富翁：骰子、走路、抽卡、警笛
+  dice() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.04, vol: 0.12, freq: 2200 + Math.random() * 1200, q: 3 });
+  }
+
+  step(n = 1) {
+    if (!this._ok()) return;
+    const f = 520 + (n % 8) * 40;
+    this._tone({ type: 'triangle', f0: f, f1: f * 1.3, dur: 0.07, vol: 0.08 });
+  }
+
+  card() {
+    if (!this._ok()) return;
+    this._noise({ dur: 0.18, vol: 0.08, freq: 3000, q: 1, type: 'highpass' });
+    [659, 880].forEach((f, i) => this._tone({ f0: f, dur: 0.25, vol: 0.09, delay: 0.12 + i * 0.09 }));
+  }
+
+  siren() {
+    if (!this._ok()) return;
+    [0, 0.22].forEach((d) => this._tone({ type: 'square', f0: 880, f1: 620, dur: 0.2, vol: 0.07, delay: d }));
+  }
+
   chime() {
     if (!this._ok()) return;
     [784, 988, 1175].forEach((f, i) => this._tone({ f0: f, dur: 0.5, vol: 0.1, delay: i * 0.1 }));

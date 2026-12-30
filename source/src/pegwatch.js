@@ -119,10 +119,12 @@ export class PegWatch extends PegDraw {
       const o = {
         type: str(f.type, 20), name: str(f.name, 12), color: col(f.color), look: str(f.look, 12), pos: Math.max(1, Math.min(5, num(f.pos, 1))),
         hp: num(f.hp), maxHp: Math.max(1, num(f.maxHp, 1)), shield: num(f.shield), poison: num(f.poison), burn: num(f.burn), frozen: num(f.frozen),
-        weak: num(f.weak), vuln: num(f.vuln), armor: num(f.armor), boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: str(f.it, 20), shake: 0,
+        weak: num(f.weak), vuln: num(f.vuln), armor: num(f.armor), boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: str(f.it, 20), shake: 0, lunge: 0,
       };
       const prev = old.get(`${o.type}@${o.pos}`);
       if (prev) o.shake = prev.hp > o.hp ? 0.4 : prev.shake;
+      if (prev) o.lunge = f.ln && !(prev.lunge > 0) && !prev.ln ? 0.35 : prev.lunge;
+      o.ln = !!f.ln;
       return o;
     });
     this.pegs = (Array.isArray(g.pegs) ? g.pegs : []).slice(0, 400).map(([x, y, c]) => {
@@ -149,7 +151,7 @@ export class PegWatch extends PegDraw {
 
   _tick(dt) {
     for (const b of this.balls) { const k = Math.min(1, dt * 14); b.x += (b.tx - b.x) * k; b.y += (b.ty - b.y) * k; }
-    for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);
+    for (const f of this.foes || []) { f.shake = Math.max(0, f.shake - dt); if (f.lunge > 0) f.lunge = Math.max(0, f.lunge - dt); }
     this.hurt = Math.max(0, (this.hurt || 0) - dt);
     this.shake = Math.max(0, (this.shake || 0) - dt);
     for (const t of this.texts) t.t += dt;
