@@ -527,7 +527,7 @@ export function applyAction(state, a, events = []) {
     }
     case 'payout': {
       const bet = state.bets[a.betId];
-      if (!bet || bet.pid !== a.pid) break;
+      if (!bet) break;  // 兩人共用一局：誰結算都可以
       const m = Number(a.mult);
       const mult = m > 0 && m <= 5 ? Math.round(m * 100) / 100 : 0;
       delete state.bets[a.betId];

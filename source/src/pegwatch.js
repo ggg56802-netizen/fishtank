@@ -2,7 +2,7 @@
 // 深海彈珠冒險：觀戰畫面
 // 把隊友傳來的快照畫成跟本人一樣的彈珠台；彈珠位置會平滑補間
 // =========================================================
-import { PegDraw, BW, BH } from './pegdraw.js';
+import { PegDraw, BW, BH, LX, LY } from './pegdraw.js';
 import { ORBS } from './pegdata.js';
 
 const coarse = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches;
@@ -41,6 +41,54 @@ export class PegWatch extends PegDraw {
   destroy() {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
+    this._unbind?.();
+  }
+
+  // 一起玩：在畫面上瞄準／發射，交給主控的人執行
+  bindInput(cb) {
+    const c = this.canvas;
+    let last = 0, drag = null, pressing = false;
+    const clampAim = (a) => {
+      if (a < 0.06 && a > -Math.PI / 2) a = 0.06;
+      if (a <= -Math.PI / 2 || a > Math.PI - 0.06) a = Math.PI - 0.06;
+      return a;
+    };
+    const local = (e) => {
+      const r = c.getBoundingClientRect();
+      return { x: (e.clientX - r.left - this.ox) / this.sc, y: (e.clientY - r.top - this.oy) / this.sc };
+    };
+    const can = () => this.foes && this.mode === 'aim';
+    const send = (a, force) => {
+      this.localAim = a;
+      const now = performance.now();
+      if (force || now - last > 70) { last = now; cb.aim(a); }
+    };
+    const pm = (e) => {
+      if (!can()) return;
+      if (e.pointerType === 'touch') { if (drag) send(clampAim(drag.a - (e.clientX - drag.x) * 0.006)); }
+      else { const p = local(e); send(clampAim(Math.atan2(p.y - LY, p.x - LX))); }
+    };
+    const pd = (e) => {
+      if (!can()) return;
+      if (e.pointerType === 'touch') { drag = { x: e.clientX, a: num(this.snap.aim, Math.PI / 2) }; return; }
+      const p = local(e);
+      send(clampAim(Math.atan2(p.y - LY, p.x - LX)), true);
+      pressing = true;
+    };
+    const pu = () => {
+      if (pressing && can()) cb.fire(this.localAim);
+      pressing = false;
+      if (drag && this.localAim != null) cb.aim(this.localAim);
+      drag = null;
+    };
+    c.addEventListener('pointermove', pm);
+    c.addEventListener('pointerdown', pd);
+    window.addEventListener('pointerup', pu);
+    this._unbind = () => {
+      c.removeEventListener('pointermove', pm);
+      c.removeEventListener('pointerdown', pd);
+      window.removeEventListener('pointerup', pu);
+    };
   }
 
   _resize() {

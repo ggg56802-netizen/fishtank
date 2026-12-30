@@ -40,8 +40,11 @@ export class PegRun {
     this.act = 0;
     this.mult = 1;
     this.done = false;
+    this.ovId = 0;
+    this.screen = { s: 'map' };
     this.game = new PegGame(els.canvas, this.run, {
       onUpdate: () => this.renderInfo(),
+      onAim: () => this._ckBattle(),
       onBattleWon: (r) => setTimeout(() => this.afterBattle(r), 700),
       onLose: () => setTimeout(() => this.finish(0, '你被打倒了……'), 700),
     });
@@ -58,6 +61,58 @@ export class PegRun {
   }
 
   get fx() { return relicFx(this.run.relics); }
+
+  // ---------------- 共用存檔：誰有空誰就能接著玩 ----------------
+  serialize() {
+    return JSON.parse(JSON.stringify({
+      v: 1, run: this.run, act: this.act, mult: this.mult, map: this.map, pos: this.pos, visited: [...(this.visited || [])],
+      stock: this.stock || null, stockAt: this.stockAt || null, screen: this.screen,
+      battle: this.screen?.s === 'battle' ? this.lastBattle : null,
+    }));
+  }
+
+  _ck() {
+    if (this.done || this.restoring) return;
+    this.ck = this.serialize();
+    this.hooks.onCheckpoint?.(this.ck);
+  }
+
+  _ckBattle() {
+    this.screen = { s: 'battle' };
+    this.lastBattle = this.game.save();
+    this._ck();
+  }
+
+  restore(b) {
+    this.restoring = true;
+    this.run = b.run;
+    this.game.run = this.run;
+    this.act = b.act || 0;
+    this.mult = b.mult || 1;
+    this.map = b.map;
+    this.pos = b.pos || null;
+    this.visited = new Set(b.visited || []);
+    this.stock = b.stock || null;
+    this.stockAt = b.stockAt || null;
+    const sc = b.screen || { s: 'map' };
+    this.restoring = false;
+    if (!this.map) return this._newAct();
+    switch (sc.s) {
+      case 'battle':
+        if (!b.battle) return this.showMap();
+        this.hideOverlay();
+        this.game.load(b.battle);
+        return this._ckBattle();
+      case 'reward': return this.runReward(sc.res, sc.g, sc.step);
+      case 'shop': return this.shop();
+      case 'event': return this.event(sc.i);
+      case 'rest': return this.rest();
+      case 'restUp': return this.pickOrb('選一顆彈珠升級', (o) => o.lvl < 3, (o) => { o.lvl++; sfx.buy(); this.showMap(); }, () => this.showMap());
+      case 'treasure': return this.treasure();
+      case 'afterBoss': return this.afterBoss();
+      default: return this.showMap();
+    }
+  }
   stat(o) { return orbStat(o, this.fx); }
 
   // ---------------- 介面工具 ----------------
@@ -69,10 +124,15 @@ export class PegRun {
     this.els.controls.classList.add('hidden');
     this.lastInfo = 0;
     this.renderInfo();
+    this.ovId++;
+    if (this.screen?.s !== 'battle') this._ck();
+    this.hooks.onOverlay?.();
   }
   hideOverlay() {
     this.els.overlay.classList.add('hidden');
     this.els.controls.classList.remove('hidden');
+    this.ovId++;
+    this.hooks.onOverlay?.();
   }
 
   _buildControls() {
@@ -97,6 +157,8 @@ export class PegRun {
   liveState(full) {
     const r = this.run;
     const out = { k: 'live', act: ACTS[this.act]?.name || '', hp: r.hp, maxHp: r.maxHp, gold: r.gold, mult: Math.round(this.mult * 100) / 100, tears: r.tears, deckN: r.deck.length, relicN: r.relics.length, done: this.done };
+    const g = this.game;
+    if (g.mode === 'aim' && g.current && this.els.overlay.classList.contains('hidden')) { const c = g.currentStat(); out.curName = `${c.name} Lv${c.lvl}（${c.dmg}/${c.crit}）`; }
     if (!full) return out;
     const ov = this.els.overlay;
     if (!ov.classList.contains('hidden')) {
@@ -156,7 +218,7 @@ export class PegRun {
       this.chip(`倍率 ×${this.mult.toFixed(2)}`, 'color:#fde047'),
     ];
     if (r.tears) kids.push(this.chip(`人魚之淚 ×${r.tears}`, 'color:#ffb3e1'));
-    if (this.watchers?.length) kids.push(this.chip(`👀 ${this.watchers.join('、')} 在看`, 'color:#67e8f9'));
+    if (this.watchers?.length) kids.push(this.chip(`🤝 ${this.watchers.join('、')} 一起玩`, 'color:#67e8f9'));
     if (g.mode === 'aim' && g.current) {
       const cur = g.currentStat();
       kids.push(this.chip(`這一發：${cur.name} Lv${cur.lvl}（${cur.dmg}/${cur.crit}）`, 'color:#bdefff'));
@@ -235,6 +297,7 @@ export class PegRun {
   }
 
   showMap() {
+    this.screen = { s: 'map' };
     const rows = this.map;
     const R = rows.length;
     const W = 320, rowH = 62, H = R * rowH + 30;
@@ -339,27 +402,28 @@ export class PegRun {
     const gold = fx.noBattleGold ? 0 : res.kind === 'boss' ? 60 : res.kind === 'elite' ? 30 + Math.floor(Math.random() * 11) : 12 + Math.floor(Math.random() * 7);
     const g = Math.round(gold * fx.goldMul);
     this.run.gold += g;
-    const steps = [];
-    steps.push(() => this.orbReward(`勝利！得到 ${g} 沙錢${res.gold ? `（台上另外撿到 ${res.gold}）` : ''}`, next));
-    if (res.kind === 'elite') {
-      steps.push(() => this.relicReward('精英掉落了遺物', 1, next));
-      for (let i = 0; i < (fx.eliteRelicPlus || 0); i++) steps.push(() => this.relicReward('精英獵人：再選一個遺物', 1, next));
-    }
-    if (res.kind === 'boss') {
-      this.run.hp = Math.min(this.run.maxHp, this.run.hp + Math.floor(this.run.maxHp * 0.5));
-      steps.push(() => this.relicReward('Boss 掉落了強大的 Boss 遺物（有代價）', 3, next, true));
-    }
-    const next = () => {
-      const s = steps.shift();
-      if (s) return s();
-      if (res.kind === 'boss') return this.afterBoss();
-      return this.showMap();
-    };
-    next();
+    if (res.kind === 'boss') this.run.hp = Math.min(this.run.maxHp, this.run.hp + Math.floor(this.run.maxHp * 0.5));
+    this.runReward({ kind: res.kind, gold: res.gold || 0 }, g, 0);
+  }
+
+  // 戰鬥獎勵分成幾個步驟，每一步都會存檔，換人接手時從同一步繼續
+  runReward(res, g, step) {
+    const list = ['orb'];
+    if (res.kind === 'elite') { list.push('relic'); for (let i = 0; i < (this.fx.eliteRelicPlus || 0); i++) list.push('relic2'); }
+    if (res.kind === 'boss') list.push('boss');
+    if (step >= list.length) return res.kind === 'boss' ? this.afterBoss() : this.showMap();
+    this.screen = { s: 'reward', res, g, step };
+    const next = () => this.runReward(res, g, step + 1);
+    const k = list[step];
+    if (k === 'orb') return this.orbReward(`勝利！得到 ${g} 沙錢${res.gold ? `（台上另外撿到 ${res.gold}）` : ''}`, next);
+    if (k === 'relic') return this.relicReward('精英掉落了遺物', 1, next);
+    if (k === 'relic2') return this.relicReward('精英獵人：再選一個遺物', 1, next);
+    return this.relicReward('Boss 掉落了強大的 Boss 遺物（有代價）', 3, next, true);
   }
 
   afterBoss() {
     if (this.act === ACTS.length - 1) return this.finish(this.mult, '你征服了深淵！');
+    this.screen = { s: 'afterBoss' };
     this.overlay(
       h('h3', {}, `${ACTS[this.act].name} 完成！`),
       h('p', {}, `已回復一半 HP。現在收手可以帶走押注 ×${this.mult.toFixed(2)}，或前往${ACTS[this.act + 1].name}挑戰更高倍率。`),
@@ -440,6 +504,7 @@ export class PegRun {
 
   // ---------------- 節點 ----------------
   treasure() {
+    this.screen = { s: 'treasure' };
     this.relicReward('寶箱！', 1, () => this.showMap(), false, this.fx.treasurePlus || 0);
   }
 
@@ -448,6 +513,7 @@ export class PegRun {
     const heal = Math.floor(this.run.maxHp * 0.3) + (fx.restBonus || 0);
     const both = !!fx.restBoth && !fx.noRest;
     const upgradable = this.run.deck.some((o) => o.lvl < 3);
+    this.screen = { s: 'rest' };
     const doHeal = () => { this.run.hp = Math.min(this.run.maxHp, this.run.hp + heal); sfx.chime(); };
     const upgrade = (after) => this.pickOrb('選一顆彈珠升級', (o) => o.lvl < 3, (o) => { o.lvl++; sfx.buy(); after(); }, () => this.rest());
     this.overlay(
@@ -455,7 +521,7 @@ export class PegRun {
       h('p', {}, `HP ${this.run.hp}/${this.run.maxHp}。${both ? '營火鍋讓你可以兩件事都做！' : '選一件事做：'}`),
       h('div', { class: 'cards' },
         fx.noRest ? h('button', { type: 'button', class: 'card', disabled: true }, h('em', {}, '休息'), h('b', {}, '血月之下無法入睡'), h('small', {}, '不能回血')) :
-          h('button', { type: 'button', class: 'card', onclick: () => { doHeal(); if (both && upgradable) upgrade(() => this.showMap()); else this.showMap(); } }, h('em', {}, both ? '休息＋打磨' : '休息'), h('b', {}, `回復 ${heal} HP`), h('small', {}, both ? '然後再升級一顆彈珠' : '在溫暖的海流裡睡一覺')),
+          h('button', { type: 'button', class: 'card', onclick: () => { doHeal(); if (both && upgradable) { this.screen = { s: 'restUp' }; upgrade(() => this.showMap()); } else this.showMap(); } }, h('em', {}, both ? '休息＋打磨' : '休息'), h('b', {}, `回復 ${heal} HP`), h('small', {}, both ? '然後再升級一顆彈珠' : '在溫暖的海流裡睡一覺')),
         upgradable ? h('button', { type: 'button', class: 'card', onclick: () => upgrade(() => { if (both) doHeal(); this.showMap(); }) }, h('em', {}, '打磨'), h('b', {}, '升級一顆彈珠'), h('small', {}, both ? '然後再回血' : '傷害與效果變強')) : null,
       ),
       h('button', { type: 'button', onclick: () => this.finish(this.mult, '在營地收手') }, `收手，帶走押注 ×${this.mult.toFixed(2)}`),
@@ -474,6 +540,7 @@ export class PegRun {
   }
 
   shop() {
+    this.screen = { s: 'shop' };
     const fx = this.fx;
     const disc = Math.max(0.1, 1 - (fx.shopDisc || 0)) * fx.shopMul;
     const price = (p) => Math.max(1, Math.round(p * disc));
@@ -521,8 +588,9 @@ export class PegRun {
     };
   }
 
-  event() {
-    const E = pick(EVENTS);
+  event(i) {
+    const E = EVENTS[i] || pick(EVENTS);
+    this.screen = { s: 'event', i: EVENTS.indexOf(E) };
     const c = this.eventCtx();
     this.overlay(
       h('h3', {}, E.title),
@@ -532,6 +600,7 @@ export class PegRun {
         return h('button', { type: 'button', class: 'card', disabled: !ok, onclick: () => {
           const text = o.run(c);
           sfx.pop();
+          this.screen = { s: 'map' };
           this.overlay(h('h3', {}, E.title), h('p', {}, text), h('button', { type: 'button', class: 'primary', onclick: () => this.showMap() }, '繼續'));
         } }, h('b', {}, o.label), h('small', {}, o.hint));
       })),

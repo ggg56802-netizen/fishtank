@@ -317,7 +317,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
     <div class="right">
       <button id="nightBtn" title="白天／夜晚（雙方同步）">開夜燈</button>
       <button id="muteBtn">音效：開</button>
-      <button id="watchBtn" class="hidden" style="background:#22d3ee;color:#06243a">👀 觀戰</button>
+      <button id="watchBtn" class="hidden" style="background:#22d3ee;color:#06243a">🤝 一起玩</button>
       <button id="pegBtn" style="background:#7c4dff;color:#fff">彈珠冒險</button>
       <button id="accBtn" style="background:#ff8fd0;color:#3a0b2a">飾品店</button>
       <button id="shopBtn" class="primary" style="padding:8px 22px">商店</button>
@@ -418,23 +418,6 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 #watchOv .items{display:grid;gap:6px;width:100%;max-width:480px}
 #watchOv .items div{background:rgba(255,255,255,.08);border-radius:12px;padding:8px 10px;font-size:13px;text-align:left}
 </style>
-<div id="watchModal" class="modal hidden" role="dialog" aria-label="觀戰彈珠冒險">
-  <div class="panel">
-    <div class="mhead">
-      <h2 id="watchTitle">觀戰</h2>
-      <button id="watchClose" aria-label="關閉" style="width:44px;padding:0;font-size:22px">×</button>
-    </div>
-    <div class="pegbody">
-      <div class="peginfo" id="watchInfo"></div>
-      <div id="watchStage">
-        <canvas id="watchCanvas" aria-label="隊友的彈珠台"></canvas>
-        <div id="watchOv" class="overlay hidden"></div>
-      </div>
-      <div id="watchCheers"></div>
-      <div id="watchAssist"></div>
-    </div>
-  </div>
-</div>
 <div id="pegModal" class="modal hidden" role="dialog" aria-label="深海彈珠冒險">
   <div class="panel">
     <div class="mhead">
@@ -458,7 +441,7 @@ button{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
         </div>
         <h3>收手可以拿回（押注 × 倍率）</h3>
         <div class="payrow" id="pegPay"></div>
-        <p style="margin:0;font-size:13px;opacity:.7">每打贏一場戰鬥倍率就會上升（一般 +0.06、精英 +0.15、Boss +0.3，最高 ×5）。在營地或打倒 Boss 後可以收手帶走，中途落敗會輸掉押注。押注與獎勵都是兩人共用的資源。朋友可以隨時按「👀 觀戰」加入，用共用資源幫你補血、送彈珠。</p>
+        <p style="margin:0;font-size:13px;opacity:.7">每打贏一場戰鬥倍率就會上升（一般 +0.06、精英 +0.15、Boss +0.3，最高 ×5）。在營地或打倒 Boss 後可以收手帶走，中途落敗會輸掉押注。押注與獎勵都是兩人共用的資源。<b>兩個人共用同一局</b>：隊友在玩時打開這裡就能一起瞄準、發射、選獎勵；關掉視窗冒險會保留，誰有空誰就接著玩。</p>
         <button id="pegStart" class="primary" style="min-height:52px;font-size:18px">押注並開始</button>
         <p id="pegMsg" class="msg hidden"></p>
       </section>

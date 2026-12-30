@@ -199,6 +199,35 @@ export class PegGame extends PegDraw {
     this.setAim(Math.PI / 2 - (Math.random() - 0.5) * 0.6);
     if (this.foes.every((f) => f.hp <= 0)) { this._win(); return; }
     this.hooks.onUpdate?.();
+    this.hooks.onAim?.();
+  }
+
+  // ---------------- 存檔／讀檔（只在瞄準階段存，彈珠不在空中） ----------------
+  save() {
+    const keep = ['kind', 'act', 'bg', 'foes', 'rocks', 'drawPile', 'current', 'discards', 'discardsUsed', 'block', 'poison', 'burn', 'thornsTurn',
+      'dodgeNext', 'revengeBonus', 'shotCount', 'goldEarned', 'tearsEarned', 'firstHitShield', 'chaosRelic', 'aim'];
+    const b = {};
+    for (const k of keep) b[k] = this[k];
+    b.pegs = this.pegs.map((p) => ({ x: p.x, y: p.y, r: p.r, type: p.type, base: p.base, hp: p.hp, gone: p.gone, bombHits: p.bombHits || 0 }));
+    b.usedOneShot = [...(this.usedOneShot || [])];
+    b.foes = this.foes.map((f) => ({ ...f, shake: 0 }));
+    return JSON.parse(JSON.stringify(b));
+  }
+
+  load(b) {
+    Object.assign(this, b);
+    this.pegs = b.pegs.map((p) => ({ ...p, hit: false }));
+    this.usedOneShot = new Set(b.usedOneShot || []);
+    this.fx = relicFx([...this.run.relics, this.chaosRelic].filter(Boolean));
+    this.particles = [];
+    this.texts = [];
+    this.shot = null;
+    this.balls = [];
+    this.pending = null;
+    if (!this.current) this._nextOrb();
+    this.mode = 'aim';
+    this.setAim(this.aim ?? Math.PI / 2);
+    this.hooks.onUpdate?.();
   }
 
   _refill() {
@@ -881,7 +910,7 @@ export class PegGame extends PegDraw {
   // 給觀戰者的畫面快照（盡量精簡）
   snapshot() {
     const r = Math.round;
-    const s = { m: this.mode, act: this.act, kind: this.kind, bg: this.bg, block: this.block, poison: this.poison, burn: this.burn, thorns: this.thornsTurn + (this.fx.thorns || 0), hurt: this.hurt > 0 ? 1 : 0 };
+    const s = { m: this.mode, aim: Math.round(this.aim * 1000) / 1000, disc: this.discards, act: this.act, kind: this.kind, bg: this.bg, block: this.block, poison: this.poison, burn: this.burn, thorns: this.thornsTurn + (this.fx.thorns || 0), hurt: this.hurt > 0 ? 1 : 0 };
     s.foes = (this.foes || []).filter((f) => f.hp > 0).map((f) => ({
       type: f.type, name: f.name, color: f.color, look: f.look, pos: f.pos, hp: f.hp, maxHp: f.maxHp, shield: f.shield, poison: f.poison, burn: f.burn,
       frozen: f.frozen, weak: f.weak, vuln: f.vuln, armor: f.armor || 0, boss: !!f.boss, elite: !!f.elite, explode: !!f.explode, it: this.intent(f),
@@ -916,7 +945,7 @@ export class PegGame extends PegDraw {
         if (this.foes.every((f) => f.hp <= 0)) { this._win(); return; }
         if (this.run.hp > 0) this._playerTurnStart();
         if (this.run.hp <= 0) this._lose();
-        else { this._nextOrb(); this.mode = 'aim'; this.hooks.onUpdate?.(); }
+        else { this._nextOrb(); this.mode = 'aim'; this.hooks.onUpdate?.(); this.hooks.onAim?.(); }
       }
     }
     for (const f of this.foes || []) f.shake = Math.max(0, f.shake - dt);

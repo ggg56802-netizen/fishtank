@@ -1,7 +1,7 @@
 // 介面與輸入：大廳、遊戲主畫面、商店、邀請
 import { GameEngine } from './engine.js';
 import { Renderer } from './renderer.js';
-import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS, MAKEUP, ASSISTS, CHEERS } from './constants.js';
+import { SPECIES, DECOR, LIGHTS, PREMIUM_PACK, EMOJIS, PLAYER_COLORS, MAX_FISH, CURRENCY, TRADE, BLESS, STAGE_NAMES, VERSION, ACCESSORIES, TEARS, MAKEUP } from './constants.js';
 import { initSupabase, testSupabase, SupabaseSync } from './net.js';
 import { sfx } from './audio.js';
 import { PegRun, MAX_MULT } from './pegrun.js';
@@ -254,7 +254,6 @@ import { PegWatch } from './pegwatch.js';
       else if (m.type === 'players') renderPlayers(m.players);
       else if (m.type === 'status') setStatus(m.status);
       else if (m.type === 'peg') onPegMsg(m.p);
-      else if (m.type === 'assist') onAssist(m);
     });
     try {
       await eng.start({ create });
@@ -276,12 +275,7 @@ import { PegWatch } from './pegwatch.js';
     clearInterval(hudTimer);
     stopCanvas?.();
     closeObserve();
-    closeWatch();
-    liveRuns.clear();
-    watchers.clear();
-    if (run) finishRun(0, pegRun?.run.tears || 0, '離開房間');
-    pegRun?.destroy(); pegRun = null;
-    $('pegModal').classList.add('hidden');
+    pegLeaveRoom();
     const eng = engine;
     engine = null;
     if (eng) eng.stop();
@@ -609,10 +603,22 @@ import { PegWatch } from './pegwatch.js';
   $('shopBtn').addEventListener('click', () => { if (shopTab === 'acc') shopTab = 'fish'; renderShop(); $('shop').classList.remove('hidden'); });
   $('accBtn').addEventListener('click', () => { shopTab = 'acc'; renderShop(); $('shop').classList.remove('hidden'); });
 
-  // ---------------- 深海彈珠冒險 ----------------
-  let pegRun = null;     // PegRun
-  let run = null;        // { betId, cur, amount }
+  // ---------------- 深海彈珠冒險（兩人共用同一局） ----------------
+  // 同一個房間只有一局冒險，存在資料庫裡；誰有空誰就打開來玩。
+  // 兩個人同時在時，一個人的瀏覽器負責運算（主控），另一個人看到同樣的畫面，也能瞄準、發射、點選項。
+  // 主控的人離開時把存檔交給另一個人；兩個人都不在時存檔留在資料庫，下次打開接著玩。
+  let pegRun = null;     // 我負責運算的那一局
+  let run = null;        // 押注資訊 { betId, cur, amount }（主控才有）
   let pegCur = 'coins';
+  let role = null;       // null｜'op' 主控｜'remote' 一起玩
+  let opSince = 0;
+  let remote = null;     // { pid, name, view: PegWatch, ovId, lastLive, joinTimer }
+  let lastCk = null;     // 目前知道最新的存檔
+  let ckSeq = 0;
+  let saveTimer = null;
+  const coplayers = new Map(); // 跟我一起玩的人 pid -> { name, at }
+  const liveOps = new Map();   // 正在主控冒險的人 pid -> { name, at, since }
+  const OP_TIMEOUT = 4500;
 
   function renderPegSetup() {
     const s = engine?.state;
@@ -634,22 +640,56 @@ import { PegWatch } from './pegwatch.js';
 
   function pegMsg(t) { $('pegMsg').textContent = t; $('pegMsg').classList.toggle('hidden', !t); }
 
-  function openPeg() {
+  const liveOp = () => {
+    const now = Date.now();
+    for (const [pid, o] of liveOps) if (now - o.at > OP_TIMEOUT) liveOps.delete(pid);
+    return [...liveOps.entries()].map(([pid, o]) => ({ pid, ...o }))[0] || null;
+  };
+
+  async function loadShared() {
+    let blob = null;
+    try { blob = await engine?.sync.loadPeg(); } catch { /* ignore */ }
+    const best = [blob, lastCk].filter((b) => b && typeof b === 'object').sort((a, b) => (b.seq || 0) - (a.seq || 0))[0] || null;
+    if (best) ckSeq = Math.max(ckSeq, best.seq || 0);
+    return best;
+  }
+
+  async function openPeg() {
     if (!engine?.state) return;
     $('pegModal').classList.remove('hidden');
-    if (!run) showPegSetup();
+    if (role) return;
+    const op = liveOp();
+    if (op) return joinRemote(op.pid, op.name);
+    showPegPlay();
+    $('pegOverlay').replaceChildren(h('p', {}, '讀取冒險進度中…'));
+    $('pegOverlay').classList.remove('hidden');
+    const blob = await loadShared();
+    if (role) return;
+    const op2 = liveOp();
+    if (op2) return joinRemote(op2.pid, op2.name);
+    if (blob && !blob.done && blob.bet && engine?.state?.bets?.[blob.bet.betId]) becomeOp(blob, blob.by && blob.by !== profile.name ? `接著 ${blob.by} 的進度繼續冒險` : '接著上次的進度繼續冒險');
+    else showPegSetup();
   }
   function showPegSetup() {
+    role = null;
     $('pegSetup').classList.remove('hidden');
     $('pegPlay').classList.add('hidden');
     pegMsg('');
     renderPegSetup();
   }
+  function showPegPlay() {
+    $('pegSetup').classList.add('hidden');
+    $('pegPlay').classList.remove('hidden');
+  }
   $('pegBtn').addEventListener('click', () => { sfx.unlock(); openPeg(); });
+  $('watchBtn').addEventListener('click', () => { sfx.unlock(); openPeg(); });
 
   $('pegStart').addEventListener('click', async () => {
     const s = engine?.state;
-    if (!s || run) return;
+    if (!s || role) return;
+    // 已經有人在玩或有存檔時，直接加入那一局
+    const existing = liveOp() || (await loadShared().then((b) => (b && !b.done && b.bet && engine?.state?.bets?.[b.bet.betId] ? b : null)));
+    if (existing) { role = null; return openPeg(); }
     const amount = Math.floor(Number($('pegAmount').value));
     if (!(amount >= 1)) return pegMsg('請輸入押注數量');
     if (amount > s[pegCur]) return pegMsg(`${CURRENCY[pegCur]}不夠`);
@@ -668,15 +708,281 @@ import { PegWatch } from './pegwatch.js';
     if (!ok) return pegMsg('押注沒有成功，請再試一次');
     pegMsg('');
     run = { betId, cur: pegCur, amount };
-    $('pegSetup').classList.add('hidden');
-    $('pegPlay').classList.remove('hidden');
+    makeOp();
+    pegRun.start();
+  });
+
+  function makeOp() {
+    stopRemote();
+    role = 'op';
+    opSince = Date.now();
+    showPegPlay();
     pegRun?.destroy();
     pegRun = new PegRun(
       { canvas: $('pegCanvas'), overlay: $('pegOverlay'), info: $('pegInfo'), controls: $('pegControls') },
-      { onFinish: (mult, tears, title) => finishRun(mult, tears, title) },
+      {
+        onFinish: (mult, tears, title) => finishRun(mult, tears, title),
+        onCheckpoint: (ck) => saveCk(ck),
+        onOverlay: () => sendOv(),
+      },
     );
-    pegRun.start();
+    pegRun.watchers = [...coplayers.values()].map((c) => c.name);
+  }
+
+  function becomeOp(blob, msg) {
+    run = { ...blob.bet };
+    makeOp();
+    pegRun.restore(blob);
+    if (msg) pegRun.pop(msg);
+    sendLive(true);
+  }
+
+  // 每個存檔點：記在記憶體、傳給隊友、稍後寫進資料庫
+  function saveCk(ck, now) {
+    if (role !== 'op' || !run) return;
+    lastCk = { ...ck, bet: run, seq: ++ckSeq, by: profile.name, at: Date.now() };
+    if (coplayers.size) engine?.sendPeg({ k: 'ck', blob: lastCk });
+    clearTimeout(saveTimer);
+    const write = () => { const b = lastCk; if (b) engine?.sync.savePeg(b); };
+    if (now) write(); else saveTimer = setTimeout(write, 800);
+  }
+  function flushSave() {
+    if (role === 'op' && pegRun?.ck && !pegRun.done) saveCk(pegRun.ck, true);
+  }
+  document.addEventListener('visibilitychange', () => { if (document.hidden) flushSave(); });
+  window.addEventListener('pagehide', flushSave);
+
+  function sendLive(full) {
+    if (role !== 'op' || !pegRun || !engine) return;
+    const st = pegRun.liveState(full);
+    delete st.ov;
+    engine.sendPeg({ ...st, op: true, since: opSince, ovId: pegRun.ovId, ovOn: !$('pegOverlay').classList.contains('hidden') });
+  }
+  function sendOv() {
+    if (role !== 'op' || !coplayers.size || !engine) return;
+    const ov = $('pegOverlay');
+    const on = !ov.classList.contains('hidden');
+    engine.sendPeg({ k: 'ov', id: pegRun.ovId, on, html: on ? ov.innerHTML.slice(0, 150000) : '' });
+  }
+
+  // 主控：有隊友就每 0.15 秒傳畫面，沒有就每 2 秒報一次
+  let liveTick = 0;
+  setInterval(() => {
+    if (role !== 'op' || !pegRun || pegRun.done || !engine) return;
+    const now = Date.now();
+    for (const [pid, c] of coplayers) if (now - c.at > 6000) coplayers.delete(pid);
+    const names = [...coplayers.values()].map((c) => c.name);
+    if (String(names) !== String(pegRun.watchers || [])) { pegRun.watchers = names; pegRun.lastInfo = 0; pegRun.renderInfo(); }
+    liveTick++;
+    if (coplayers.size) { sendLive(true); if (liveTick % 13 === 0) sendOv(); }
+    else if (liveTick % 13 === 0) sendLive(false);
+  }, 150);
+
+  // ---------------- 一起玩（不是主控的那一方） ----------------
+  function joinRemote(pid, name) {
+    pegRun?.destroy(); pegRun = null;
+    stopRemote();
+    role = 'remote';
+    showPegPlay();
+    const view = new PegWatch($('pegCanvas'));
+    remote = { pid, name, view, ovId: -1, lastLive: Date.now() };
+    view.bindInput({
+      aim: (a) => sendCmd({ c: 'aim', a }),
+      fire: (a) => sendCmd({ c: 'fire', a }),
+    });
+    $('pegOverlay').replaceChildren(h('p', {}, `加入 ${name} 的冒險中…`));
+    $('pegOverlay').classList.remove('hidden');
+    buildRemoteControls();
+    $('pegInfo').replaceChildren(h('span', { class: 'chip' }, `🤝 和 ${name} 一起玩`));
+    const ping = () => engine?.sendPeg({ k: 'join', to: pid });
+    ping();
+    remote.joinTimer = setInterval(ping, 2000);
+  }
+
+  function stopRemote() {
+    if (!remote) return;
+    clearInterval(remote.joinTimer);
+    remote.view.destroy();
+    engine?.sendPeg({ k: 'leave', to: remote.pid });
+    remote = null;
+    if (role === 'remote') role = null;
+  }
+
+  function sendCmd(c) { if (remote) engine?.sendPeg({ k: 'cmd', to: remote.pid, ...c }); }
+
+  function buildRemoteControls() {
+    let timer = null;
+    const stop = () => { clearInterval(timer); timer = null; };
+    const hold = (d) => ({
+      onpointerdown: (e) => { e.preventDefault(); stop(); sendCmd({ c: 'nudge', d }); timer = setInterval(() => sendCmd({ c: 'nudge', d: d * 2 }), 90); },
+      onpointerup: stop, onpointerleave: stop, onpointercancel: stop, oncontextmenu: (e) => e.preventDefault(),
+    });
+    remote.discardBtn = h('button', { type: 'button', class: 'pc-discard', onclick: () => sendCmd({ c: 'discard' }) }, '換彈');
+    remote.fireBtn = h('button', { type: 'button', class: 'primary pc-fire', onclick: () => sendCmd({ c: 'fire' }) }, '發射');
+    $('pegControls').replaceChildren(
+      h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往左微調', ...hold(0.012) }, '◀'),
+      h('button', { type: 'button', class: 'pc-nudge', 'aria-label': '往右微調', ...hold(-0.012) }, '▶'),
+      remote.discardBtn, remote.fireBtn,
+    );
+  }
+
+  // 隊友的選單畫面複製過來（只保留外觀，拿掉任何腳本或連結）
+  function safeHtml(html) {
+    const t = document.createElement('template');
+    t.innerHTML = String(html || '').slice(0, 150000);
+    t.content.querySelectorAll('script,style,iframe,object,embed,link,meta,foreignObject,img,image,video,audio,a,form,input,textarea,select').forEach((e) => e.remove());
+    for (const el of t.content.querySelectorAll('*')) {
+      for (const at of [...el.attributes]) {
+        const n = at.name.toLowerCase();
+        if (n.startsWith('on') || ['href', 'xlink:href', 'src', 'srcdoc', 'formaction', 'action'].includes(n)) el.removeAttribute(at.name);
+        else if (n === 'style' && /url\s*\(|expression|@import/i.test(at.value)) el.removeAttribute(at.name);
+      }
+    }
+    return t.content;
+  }
+
+  $('pegOverlay').addEventListener('click', (e) => {
+    if (role !== 'remote' || !remote) return;
+    const el = e.target.closest('button, .mapnode');
+    if (!el || el.disabled || el.dataset.local) return;
+    const list = [...$('pegOverlay').querySelectorAll('button, .mapnode')];
+    const i = list.indexOf(el);
+    if (i < 0) return;
+    e.preventDefault();
+    sfx.pop();
+    sendCmd({ c: 'click', i, ov: remote.ovId });
   });
+
+  function renderRemoteInfo(p) {
+    const kids = [
+      h('span', { class: 'chip' }, String(p.act || '')),
+      h('span', { class: 'chip', style: 'color:#86efac' }, `HP ${p.hp}/${p.maxHp}`),
+      h('span', { class: 'chip', style: 'color:#ffc93c' }, `沙錢 ${p.gold}`),
+      h('span', { class: 'chip', style: 'color:#fde047' }, `倍率 ×${Number(p.mult || 1).toFixed(2)}`),
+      h('span', { class: 'chip', style: 'color:#67e8f9' }, `🤝 和 ${remote.name} 一起玩`),
+    ];
+    if (p.curName) kids.push(h('span', { class: 'chip', style: 'color:#bdefff' }, `這一發：${String(p.curName).slice(0, 30)}`));
+    kids.push(h('span', { class: 'chip' }, `${p.deckN} 彈珠・${p.relicN} 遺物`));
+    $('pegInfo').replaceChildren(...kids);
+    const aim = p.g?.m === 'aim';
+    remote.fireBtn.disabled = !aim;
+    remote.discardBtn.textContent = `換彈 ${p.g?.disc ?? 0}`;
+    remote.discardBtn.disabled = !aim || !(p.g?.disc > 0);
+  }
+
+  // ---------------- 主控收到隊友的操作 ----------------
+  function onCmd(p, name) {
+    if (role !== 'op' || !pegRun || pegRun.done) return;
+    const g = pegRun.game;
+    const ovOn = !$('pegOverlay').classList.contains('hidden');
+    if (p.c === 'giveup') { finishRun(0, pegRun.run.tears || 0, `${name} 放棄了冒險`); return; }
+    if (p.c === 'click') {
+      if (!ovOn || p.ov !== pegRun.ovId) return;
+      const el = [...$('pegOverlay').querySelectorAll('button, .mapnode')][Math.floor(Number(p.i))];
+      if (!el || el.disabled) return;
+      el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      return;
+    }
+    if (ovOn || g.mode !== 'aim') return;
+    const a = Number(p.a);
+    if (p.c === 'aim' && Number.isFinite(a)) g.setAim(a);
+    else if (p.c === 'nudge' && Math.abs(Number(p.d)) <= 0.05) g.nudge(Number(p.d));
+    else if (p.c === 'discard') g.discard();
+    else if (p.c === 'fire') {
+      if (Number.isFinite(a)) g.setAim(a);
+      g.text(300, 236, `${name} 發射！`, '#67e8f9');
+      g.fire();
+    }
+  }
+
+  // ---------------- 收到冒險相關訊息 ----------------
+  function onPegMsg(p) {
+    const now = Date.now();
+    const name = String(p.name || '朋友').slice(0, 12);
+    if (p.k === 'live' && p.op) {
+      if (!liveOps.has(p.pid) && role !== 'remote') toast(`${name} 正在彈珠冒險，按「🤝 一起玩」加入！`, 'info');
+      liveOps.set(p.pid, { name, at: now, since: Number(p.since) || 0 });
+      // 兩邊同時當主控時，比較晚開始的人讓出來
+      if (role === 'op' && pegRun && !pegRun.done) {
+        const s = Number(p.since) || 0;
+        if (s < opSince || (s === opSince && p.pid < profile.pid)) { pegRun.destroy(); pegRun = null; run = null; joinRemote(p.pid, name); }
+      }
+      if (role === 'remote' && remote?.pid === p.pid) {
+        remote.lastLive = now;
+        if (p.g) remote.view.apply(p);
+        if (!p.ovOn) { $('pegOverlay').classList.add('hidden'); $('pegControls').classList.remove('hidden'); }
+        else $('pegControls').classList.add('hidden');
+        if (p.ovOn && p.ovId !== remote.ovId) engine?.sendPeg({ k: 'join', to: p.pid }); // 要一份最新的選單畫面
+        renderRemoteInfo(p);
+      }
+    } else if (p.k === 'ov') {
+      if (role === 'remote' && remote?.pid === p.pid) {
+        remote.ovId = p.id;
+        const ov = $('pegOverlay');
+        if (p.on) {
+          const keep = ov.querySelector('.mapwrap')?.scrollTop;
+          ov.replaceChildren(safeHtml(p.html));
+          ov.classList.remove('hidden');
+          $('pegControls').classList.add('hidden');
+          const wrap = ov.querySelector('.mapwrap');
+          if (wrap) wrap.scrollTop = keep ?? wrap.scrollHeight;
+        } else { ov.classList.add('hidden'); $('pegControls').classList.remove('hidden'); }
+      }
+    } else if (p.k === 'ck') {
+      const b = p.blob;
+      if (b && typeof b === 'object' && (b.seq || 0) >= (lastCk?.seq || 0)) { lastCk = b; ckSeq = Math.max(ckSeq, b.seq || 0); }
+    } else if (p.k === 'join' && p.to === profile.pid) {
+      if (role === 'op' && pegRun) {
+        if (!coplayers.has(p.pid)) { pegRun.pop(`🤝 ${name} 加入一起玩了`); coplayers.set(p.pid, { name, at: now }); if (pegRun.ck) saveCk(pegRun.ck); }
+        coplayers.set(p.pid, { name, at: now });
+        sendOv();
+      } else if (role !== 'op') engine?.sendPeg({ k: 'notop', to: p.pid });
+    } else if (p.k === 'notop' && p.to === profile.pid && role === 'remote' && remote?.pid === p.pid) {
+      remote.lastLive = 0; // 對方已經不是主控，馬上接手
+    } else if (p.k === 'leave' && p.to === profile.pid) {
+      coplayers.delete(p.pid);
+    } else if (p.k === 'cmd' && p.to === profile.pid) {
+      coplayers.set(p.pid, { name, at: now });
+      onCmd(p, name);
+    } else if (p.k === 'handoff' && p.to === profile.pid) {
+      const b = p.blob;
+      if (b && typeof b === 'object' && !b.done && b.bet) {
+        lastCk = b; ckSeq = Math.max(ckSeq, b.seq || 0);
+        liveOps.delete(p.pid);
+        if (role === 'remote' && remote?.pid === p.pid) { stopRemote(); becomeOp(b, `${name} 先離開了，換你主控`); }
+      }
+    } else if (p.k === 'end') {
+      liveOps.delete(p.pid);
+      lastCk = { done: true, seq: (Number(p.seq) || ckSeq + 1) };
+      if (role === 'remote' && remote?.pid === p.pid) {
+        stopRemote();
+        showEnd(String(p.title || '冒險結束').slice(0, 30), Number(p.mult) || 0, Number(p.win) || 0, CURRENCY[p.cur] || '', Number(p.tears) || 0);
+      }
+    }
+    updateWatchBtn();
+  }
+
+  // 主控斷線（關掉分頁、沒網路）：用最新的存檔接手
+  setInterval(async () => {
+    if (role !== 'remote' || !remote || Date.now() - remote.lastLive < OP_TIMEOUT) return;
+    const pid = remote.pid;
+    liveOps.delete(pid);
+    remote.lastLive = Date.now() + 60000; // 避免重複接手
+    const blob = await loadShared();
+    if (role !== 'remote' || remote?.pid !== pid) return;
+    stopRemote();
+    if (blob && !blob.done && blob.bet && engine?.state?.bets?.[blob.bet.betId]) becomeOp(blob, '隊友離線了，換你主控');
+    else showPegSetup();
+  }, 1000);
+
+  function updateWatchBtn() {
+    const op = liveOp();
+    const btn = $('watchBtn');
+    const show = !!op && role !== 'remote';
+    btn.classList.toggle('hidden', !show);
+    if (show) btn.textContent = `🤝 和 ${op.name} 一起玩`;
+  }
+  setInterval(updateWatchBtn, 1000);
 
   function overlay(...kids) {
     $('pegOverlay').replaceChildren(...kids.filter(Boolean));
@@ -684,176 +990,88 @@ import { PegWatch } from './pegwatch.js';
     $('pegControls').classList.add('hidden');
   }
 
-  function finishRun(mult, tears, title) {
-    if (!run) return;
-    engine?.sendPeg({ k: 'end', title: String(title).slice(0, 30), mult });
-    engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
-    const win = Math.floor(run.amount * mult);
-    const cur = CURRENCY[run.cur];
-    run = null;
+  function showEnd(title, mult, win, cur, tears) {
     overlay(
       h('h3', {}, title),
       h('p', { style: 'margin:0;font-size:18px' }, mult > 0 ? `帶回 ${win} ${cur}（×${mult}）` : `輸掉了押注的 ${cur}`),
       tears ? h('p', { style: 'margin:0;font-size:18px;color:#ffb3e1' }, `撿到 ${tears} 顆${TEARS}！`) : null,
-      h('button', { class: 'primary', type: 'button', onclick: () => { pegRun?.destroy(); pegRun = null; showPegSetup(); } }, '再玩一次'),
-      h('button', { type: 'button', onclick: closePeg }, '回到水族箱'),
+      h('button', { class: 'primary', type: 'button', 'data-local': '1', onclick: () => { pegRun?.destroy(); pegRun = null; showPegSetup(); } }, '再玩一次'),
+      h('button', { type: 'button', 'data-local': '1', onclick: closePeg }, '回到水族箱'),
     );
   }
 
+  function finishRun(mult, tears, title) {
+    if (!run) return;
+    engine?.dispatch({ type: 'payout', betId: run.betId, mult, tears });
+    const win = Math.floor(run.amount * mult);
+    const seq = ++ckSeq;
+    lastCk = { done: true, seq };
+    engine?.sync.savePeg({ done: true, seq, at: Date.now() });
+    engine?.sendPeg({ k: 'end', title: String(title).slice(0, 30), mult, win, cur: run.cur, tears, seq });
+    clearTimeout(saveTimer);
+    const cur = CURRENCY[run.cur];
+    run = null;
+    role = null;
+    showEnd(title, mult, win, cur, tears);
+  }
+
+  // 關掉視窗：冒險會保留。主控的人離開時，有隊友就交給隊友，沒有就存進資料庫
+  function leaveRun(after) {
+    if (role === 'op' && pegRun && !pegRun.done) {
+      const g = pegRun.game;
+      const busy = $('pegOverlay').classList.contains('hidden') && g.foes && ['shoot', 'resolve', 'enemy'].includes(g.mode);
+      if (busy && !leaveRun.waiting) {
+        leaveRun.waiting = Date.now();
+        overlay(h('h3', {}, '等這一發結束再離開…'));
+        const t = setInterval(() => {
+          if (!pegRun || !['shoot', 'resolve', 'enemy'].includes(pegRun.game.mode) || Date.now() - leaveRun.waiting > 15000) { clearInterval(t); leaveRun(after); leaveRun.waiting = 0; }
+        }, 150);
+        return;
+      }
+      const to = [...coplayers.keys()][0];
+      if (pegRun.ck) saveCk(pegRun.ck, true);
+      if (to && lastCk) engine?.sendPeg({ k: 'handoff', to, blob: lastCk });
+      pegRun.destroy(); pegRun = null; run = null; role = null;
+      coplayers.clear();
+    } else if (role === 'remote') stopRemote();
+    else { pegRun?.destroy(); pegRun = null; }
+    role = null;
+    after?.();
+  }
+
   function closePeg() {
-    if (run) {
-      const keep = [...$('pegOverlay').childNodes];
-      const wasHidden = $('pegOverlay').classList.contains('hidden');
+    if (role === 'op' && pegRun && !pegRun.done || role === 'remote') {
+      const ov = $('pegOverlay');
+      const keep = [...ov.childNodes];
+      const wasHidden = ov.classList.contains('hidden');
+      const back = () => {
+        if (wasHidden) { ov.classList.add('hidden'); $('pegControls').classList.remove('hidden'); }
+        else ov.replaceChildren(...keep);
+      };
       overlay(
-        h('h3', {}, '要放棄這次冒險嗎？'),
-        h('p', { style: 'margin:0' }, `放棄會輸掉押注的 ${run.amount} ${CURRENCY[run.cur]}（撿到的人魚之淚會保留）`),
-        h('button', { class: 'primary', type: 'button', onclick: () => finishRun(0, pegRun?.run.tears || 0, '放棄了冒險') }, '放棄'),
-        h('button', { type: 'button', onclick: () => {
-          if (wasHidden) { $('pegOverlay').classList.add('hidden'); $('pegControls').classList.remove('hidden'); }
-          else $('pegOverlay').replaceChildren(...keep);
-        } }, '繼續玩'),
+        h('h3', {}, '先離開一下？'),
+        h('p', { style: 'margin:0' }, '冒險會保留下來，你或隊友隨時都能打開「彈珠冒險」接著玩。'),
+        h('button', { class: 'primary', type: 'button', 'data-local': '1', onclick: () => leaveRun(() => $('pegModal').classList.add('hidden')) }, '先離開（保留冒險）'),
+        h('button', { type: 'button', 'data-local': '1', onclick: () => {
+          if (role === 'remote') { sendCmd({ c: 'giveup' }); back(); return; }
+          finishRun(0, pegRun?.run.tears || 0, '放棄了冒險');
+        } }, `放棄冒險（輸掉押注）`),
+        h('button', { type: 'button', 'data-local': '1', onclick: back }, '繼續玩'),
       );
       return;
     }
     pegRun?.destroy();
     pegRun = null;
+    role = null;
     $('pegModal').classList.add('hidden');
   }
   $('pegClose').addEventListener('click', closePeg);
 
-  // ---------------- 雙人：直播、觀戰、助攻 ----------------
-  const liveRuns = new Map();   // 其他人正在進行的冒險 pid -> { name, at, data }
-  const watchers = new Map();   // 正在看我的人 pid -> { name, at }
-  let watchPid = null;
-  let watchView = null;
-  let liveTick = 0;
-
-  // 我在玩：有人看就每 0.2 秒傳畫面，沒人看就每 2 秒報平安
-  setInterval(() => {
-    if (!engine || !pegRun || !run || pegRun.done) return;
-    const now = Date.now();
-    for (const [pid, w] of watchers) if (now - w.at > 6000) watchers.delete(pid);
-    const names = [...watchers.values()].map((w) => w.name);
-    if (String(names) !== String(pegRun.watchers || [])) { pegRun.watchers = names; pegRun.lastInfo = 0; pegRun.renderInfo(); }
-    liveTick++;
-    if (watchers.size) engine.sendPeg(pegRun.liveState(true));
-    else if (liveTick % 10 === 0) engine.sendPeg(pegRun.liveState(false));
-  }, 200);
-
-  function onPegMsg(p) {
-    const now = Date.now();
-    const name = String(p.name || '朋友').slice(0, 12);
-    if (p.k === 'live') {
-      if (!liveRuns.has(p.pid)) toast(`${name} 開始了彈珠冒險，可以按「👀 觀戰」幫忙！`, 'info');
-      liveRuns.set(p.pid, { name, at: now, data: p });
-      if (watchPid === p.pid) renderWatch(p);
-    } else if (p.k === 'end') {
-      liveRuns.delete(p.pid);
-      if (watchPid === p.pid) watchEnded(name, p);
-    } else if (p.k === 'watch' && p.to === profile.pid) {
-      if (!watchers.has(p.pid) && pegRun && run) pegRun.pop(`👀 ${name} 來觀戰了`);
-      watchers.set(p.pid, { name, at: now });
-    } else if (p.k === 'unwatch' && p.to === profile.pid) {
-      watchers.delete(p.pid);
-    } else if (p.k === 'cheer' && p.to === profile.pid && pegRun && run) {
-      if (CHEERS.includes(p.char)) pegRun.cheer(name, p.char);
-    }
-    updateWatchBtn();
-  }
-
-  function onAssist(m) {
-    if (m.to !== profile.pid || !pegRun || !run) return;
-    if (!ASSISTS[m.kind]) return;
-    pegRun.applyAssist(m.kind, m.from);
-  }
-
-  function updateWatchBtn() {
-    const now = Date.now();
-    for (const [pid, r] of liveRuns) if (now - r.at > 7000) liveRuns.delete(pid);
-    const first = [...liveRuns.entries()][0];
-    const btn = $('watchBtn');
-    btn.classList.toggle('hidden', !first);
-    if (first) btn.textContent = `👀 觀戰 ${first[1].name}`;
-  }
-  setInterval(updateWatchBtn, 1000);
-
-  $('watchBtn').addEventListener('click', () => {
-    const first = [...liveRuns.keys()][0];
-    if (first) openWatch(first);
-  });
-
-  function openWatch(pid) {
-    sfx.unlock();
-    watchPid = pid;
-    const r = liveRuns.get(pid);
-    $('watchTitle').textContent = `觀戰：${r?.name || '朋友'} 的彈珠冒險`;
-    $('watchModal').classList.remove('hidden');
-    $('watchOv').classList.add('hidden');
-    watchView?.destroy();
-    watchView = new PegWatch($('watchCanvas'));
-    $('watchCheers').replaceChildren(h('span', { style: 'font-size:13px;opacity:.7;flex:none' }, '加油：'), ...CHEERS.map((c) => h('button', { type: 'button', onclick: () => {
-      engine?.sendPeg({ k: 'cheer', to: pid, char: c });
-      sfx.pop();
-    } }, c)));
-    sendWatch();
-    if (r) renderWatch(r.data);
-  }
-
-  function sendWatch() { if (watchPid) engine?.sendPeg({ k: 'watch', to: watchPid }); }
-  setInterval(sendWatch, 2000);
-
-  function closeWatch() {
-    if (watchPid) engine?.sendPeg({ k: 'unwatch', to: watchPid });
-    watchPid = null;
-    watchView?.destroy();
-    watchView = null;
-    $('watchModal').classList.add('hidden');
-  }
-  $('watchClose').addEventListener('click', closeWatch);
-
-  let lastWatchUi = 0;
-  function renderWatch(d) {
-    watchView?.apply(d);
-    const ov = $('watchOv');
-    if (d.ov) {
-      ov.replaceChildren(
-        h('p', { class: 'sub' }, `${liveRuns.get(watchPid)?.name || '朋友'} 正在…`),
-        h('h3', {}, d.ov.map ? '看地圖、選下一站' : String(d.ov.title || '選單')),
-        d.ov.sub && !d.ov.map ? h('p', { class: 'sub' }, String(d.ov.sub)) : null,
-        Array.isArray(d.ov.items) && d.ov.items.length ? h('div', { class: 'items' }, d.ov.items.slice(0, 10).map((t) => h('div', {}, String(t)))) : null,
-      );
-      ov.classList.remove('hidden');
-    } else if (d.g) ov.classList.add('hidden');
-    const now = performance.now();
-    if (now - lastWatchUi < 250) return;
-    lastWatchUi = now;
-    const st = engine?.state;
-    $('watchInfo').replaceChildren(
-      h('span', { class: 'chip' }, String(d.act || '')),
-      h('span', { class: 'chip', style: 'color:#86efac' }, `HP ${d.hp}/${d.maxHp}`),
-      h('span', { class: 'chip', style: 'color:#ffc93c' }, `沙錢 ${d.gold}`),
-      h('span', { class: 'chip', style: 'color:#fde047' }, `倍率 ×${Number(d.mult).toFixed(2)}`),
-      h('span', { class: 'chip' }, `${d.deckN} 彈珠・${d.relicN} 遺物`),
-    );
-    $('watchAssist').replaceChildren(...Object.entries(ASSISTS).map(([kind, A]) => {
-      const have = st?.[A.cur] ?? 0;
-      return h('button', { type: 'button', disabled: have < A.cost || d.done || (kind === 'heal' && d.hp >= d.maxHp), title: A.desc, onclick: () => {
-        engine?.dispatch({ type: 'assist', kind, target: watchPid, targetName: liveRuns.get(watchPid)?.name || '' });
-        lastWatchUi = 0;
-      } }, `${A.icon} ${A.label}`, h('small', {}, `${A.cost} ${CURRENCY[A.cur]}（有 ${have}）`));
-    }));
-  }
-
-  function watchEnded(name, p) {
-    const ov = $('watchOv');
-    const m = Number(p.mult) || 0;
-    ov.replaceChildren(
-      h('h3', {}, `${name}：${String(p.title || '冒險結束')}`),
-      h('p', {}, m > 0 ? `帶回了押注 ×${m}` : '這次沒有帶回押注'),
-      h('button', { type: 'button', class: 'primary', onclick: closeWatch }, '回到水族箱'),
-    );
-    ov.classList.remove('hidden');
-    $('watchAssist').querySelectorAll('button').forEach((b) => { b.disabled = true; });
+  function pegLeaveRoom() {
+    leaveRun();
+    liveOps.clear();
+    coplayers.clear();
+    $('pegModal').classList.add('hidden');
   }
 
   // ---------------- 邀請 ----------------
@@ -877,7 +1095,6 @@ import { PegWatch } from './pegwatch.js';
 
   for (const m of document.querySelectorAll('.modal')) {
     if (m.id === 'pegModal') { m.addEventListener('click', (e) => { if (e.target === m) closePeg(); }); continue; }
-    if (m.id === 'watchModal') { m.addEventListener('click', (e) => { if (e.target === m) closeWatch(); }); continue; }
     m.addEventListener('click', (e) => { if (e.target === m) m.classList.add('hidden'); });
     for (const b of m.querySelectorAll('.closeX')) b.addEventListener('click', () => m.classList.add('hidden'));
   }
